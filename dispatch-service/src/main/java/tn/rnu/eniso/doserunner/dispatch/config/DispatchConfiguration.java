@@ -9,6 +9,8 @@ import tn.rnu.eniso.doserunner.dispatch.bo.NearestIdleRobotStrategy;
 @Configuration
 public class DispatchConfiguration {
     @Bean
+    java.time.Clock fleetClock() { return java.time.Clock.systemUTC(); }
+    @Bean
     DispatchStrategy dispatchStrategy() {
         return ServiceLoader.load(DispatchStrategy.class).stream()
                 .filter(provider -> provider.type() == NearestIdleRobotStrategy.class)

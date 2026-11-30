@@ -397,3 +397,13 @@ PostgreSQL/Artemis containers and the project broker fixture.
 
 C006 movement/execution deduplication and C009 broader fault/architecture coverage
 remain separate. No hosted CI, live queue update, ROS integration or HA is claimed.
+
+
+## C015 — FleetService gRPC
+
+The Avro GetEta/ReserveRobot server defaults to `127.0.0.1:9090`; configure
+`DISPATCH_GRPC_ENABLED`, `DISPATCH_GRPC_ADDRESS` and `DISPATCH_GRPC_PORT`.
+Reservations are durable expiring holds; only OrderValidated creates missions
+and outgoing commands. See [C015 behavior, configuration and limitations](../docs/C015_FLEET_GRPC.md).
+Plaintext has no gRPC caller authentication; use trusted networking. Joint I4
+with Chbel remains pending.

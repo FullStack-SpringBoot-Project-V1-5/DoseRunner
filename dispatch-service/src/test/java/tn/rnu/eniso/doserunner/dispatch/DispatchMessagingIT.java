@@ -34,6 +34,7 @@ class DispatchMessagingIT {
         r.add("spring.artemis.broker-url",() -> "tcp://"+BROKER.getHost()+":"+BROKER.getMappedPort(61616)+"?callTimeout=2000&reconnectAttempts=0");
         r.add("spring.artemis.user",() -> "c004"); r.add("spring.artemis.password",() -> "c004-test-password");
     }
+    @Autowired tn.rnu.eniso.doserunner.dispatch.config.FleetGrpcServer grpc;
     @Autowired ConnectionFactory factory;
     @Autowired AvroJmsMessages messages;
     @Autowired AvroMessageCodec codec;
@@ -45,6 +46,7 @@ class DispatchMessagingIT {
     tn.rnu.eniso.doserunner.dispatch.pres.OrderValidatedListener listener;
 
     @BeforeEach void reset() {
+        jdbc.update("DELETE FROM fleet_reservations");
         jdbc.update("DELETE FROM dispatch_inbox"); jdbc.update("DELETE FROM dispatch_outbox");
         jdbc.update("DELETE FROM dispatch_command_sequence"); jdbc.update("DELETE FROM missions");
         jdbc.update("UPDATE robots SET status='IDLE', battery=100");
@@ -61,6 +63,32 @@ class DispatchMessagingIT {
         while(!condition.getAsBoolean() && System.nanoTime()<deadline) Thread.sleep(25);
         assertThat(condition.getAsBoolean()).isTrue();
     }
+    @Test void grpcReservationRacesRealArtemisDelivery() throws Exception {
+        var e = OrderValidatedListenerTest.event();
+        var channel = io.grpc.netty.shaded.io.grpc.netty.NettyChannelBuilder.forAddress("127.0.0.1", grpc.port())
+            .usePlaintext().build();
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            var reservation = executor.submit(() -> {
+                start.await();
+                return io.grpc.stub.ClientCalls.blockingUnaryCall(channel,
+                    tn.rnu.eniso.doserunner.contracts.grpc.FleetServiceDescriptors.RESERVE_ROBOT,
+                    io.grpc.CallOptions.DEFAULT.withDeadlineAfter(15, TimeUnit.SECONDS),
+                    new tn.rnu.eniso.doserunner.contracts.grpc.ReserveRequest(
+                        new tn.rnu.eniso.doserunner.contracts.common.OrderRef(e.getOrderId()),
+                        e.getDestination(), e.getControlled(), 120));
+            });
+            var publication = executor.submit(() -> { start.await(); send(e); return true; });
+            start.countDown(); publication.get(20, TimeUnit.SECONDS);
+            var reply = reservation.get(20, TimeUnit.SECONDS);
+            until(() -> count("dispatch_inbox") == 1);
+            assertThat(count("missions")).isOne(); assertThat(count("dispatch_outbox")).isOne();
+            assertThat(reply.getRobot().getRobotId())
+                .isEqualTo(jdbc.queryForObject("SELECT robot_id FROM missions", String.class));
+            assertThat(relay.relayNext()).isTrue();
+        } finally { channel.shutdownNow().awaitTermination(5, TimeUnit.SECONDS); }
+    }
+
     @Test void consumesPublishesAndDeduplicatesRealAvroMessages() throws Exception {
         var e=OrderValidatedListenerTest.event();
         try(var c=factory.createConnection();var s=c.createSession()) {

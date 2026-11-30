@@ -14,6 +14,8 @@
     <description>Robot fleet, missions, DispatchStrategy SPI, gRPC server (owner: C (Artemis))</description>
 
     <dependencies>
+        <dependency><groupId>io.grpc</groupId><artifactId>grpc-netty-shaded</artifactId></dependency>
+        <dependency><groupId>io.grpc</groupId><artifactId>grpc-stub</artifactId></dependency>
         <dependency>
             <groupId>com.tngtech.archunit</groupId>
             <artifactId>archunit-junit5</artifactId>

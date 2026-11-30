@@ -37,6 +37,10 @@ doserunner:
       - /ui/**          # fleet board stays open until the UI gets its own login (team decision pending)
 
 dispatch:
+  grpc:
+    enabled: ${DISPATCH_GRPC_ENABLED:true}
+    address: ${DISPATCH_GRPC_ADDRESS:127.0.0.1}
+    port: ${DISPATCH_GRPC_PORT:9090}
   messaging:
     pharmacy-x: ${DISPATCH_PHARMACY_X:0}
     pharmacy-y: ${DISPATCH_PHARMACY_Y:0}

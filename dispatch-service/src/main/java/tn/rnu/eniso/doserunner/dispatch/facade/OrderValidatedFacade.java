@@ -51,7 +51,7 @@ public class OrderValidatedFacade {
             if (!previous.getFirst().equals(hash)) throw new IllegalArgumentException("Conflicting eventId reuse");
             return;
         }
-        var mission = dispatch.assignMission(orderId, properties.pharmacyX(), properties.pharmacyY())
+        var mission = dispatch.assignValidated(orderId, event.getDestination(), event.getControlled())
                 .orElseThrow(() -> new IllegalStateException("No eligible robot; retry then DLQ"));
         if (!store.hasPublication(mission.getId())) {
             String robotId = mission.getRobot().getId();
