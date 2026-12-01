@@ -1,0 +1,10 @@
+# Istio resources for DoseRunner (apply after deploy/k8s):  kubectl apply -k deploy/istio/doserunner
+# istio-install.yaml is not listed: it is the istioctl install input, not a cluster resource.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - telemetry.yaml
+  - peer-authentication.yaml
+  - gateway.yaml
+  - request-authentication.yaml
+  - authorization-policies.yaml

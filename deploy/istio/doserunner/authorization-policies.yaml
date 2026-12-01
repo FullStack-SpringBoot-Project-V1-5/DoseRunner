@@ -1,0 +1,93 @@
+# Zero trust inside the namespace: nothing is allowed unless a policy below names the caller's service account.
+# Kubelet probes are not affected (istio-agent rewrites them and calls the app on localhost).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: allow-nothing
+  namespace: doserunner
+spec: {}
+---
+# Ingress gateway → the HTTP ports of the 4 public services (it is the only way in from outside).
+# No selector (AuthorizationPolicy selectors only take matchLabels): the port list does the scoping,
+# Postgres, Artemis and robot-sim do not listen on these ports.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: from-ingress-gateway
+  namespace: doserunner
+spec:
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account"] } }]
+      to: [{ operation: { ports: ["8081", "8082", "8083", "8084"] } }]
+---
+# identity: every DoseRunner service fetches the JWKS; istiod fetches it too, in plain text (no principal),
+# which peer-authentication.yaml allows on 8081 for this one path.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: identity-jwks
+  namespace: doserunner
+spec:
+  selector:
+    matchLabels: { app: identity-service }
+  action: ALLOW
+  rules:
+    - to: [{ operation: { ports: ["8081"], methods: ["GET"], paths: ["/.well-known/jwks.json"] } }]
+---
+# dispatch gRPC (FleetService, I4): only order-service may call it.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: dispatch-grpc-from-order
+  namespace: doserunner
+spec:
+  selector:
+    matchLabels: { app: dispatch-service }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["cluster.local/ns/doserunner/sa/order-service"] } }]
+      to: [{ operation: { ports: ["9090"] } }]
+---
+# Artemis 61616: the robot side (dispatch, robot-sim, ros-bridge) and the saga side (order, custody).
+# Istio sees TCP here, not addresses: who may produce/consume on robot.* is enforced by Artemis
+# security-settings (deploy/artemis/broker.xml). Any other pod gets its connection closed.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: artemis-clients
+  namespace: doserunner
+spec:
+  selector:
+    matchLabels: { app: artemis }
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/doserunner/sa/dispatch-service
+              - cluster.local/ns/doserunner/sa/robot-sim
+              - cluster.local/ns/doserunner/sa/ros-bridge
+              - cluster.local/ns/doserunner/sa/order-service
+              - cluster.local/ns/doserunner/sa/custody-service
+      to: [{ operation: { ports: ["61616"] } }]
+---
+# Postgres 5432: the 4 services that own a database.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: postgres-clients
+  namespace: doserunner
+spec:
+  selector:
+    matchLabels: { app: postgres }
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - cluster.local/ns/doserunner/sa/identity-service
+              - cluster.local/ns/doserunner/sa/order-service
+              - cluster.local/ns/doserunner/sa/dispatch-service
+              - cluster.local/ns/doserunner/sa/custody-service
+      to: [{ operation: { ports: ["5432"] } }]

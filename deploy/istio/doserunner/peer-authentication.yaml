@@ -1,0 +1,26 @@
+# Strict mTLS for every workload in the namespace: a caller without an Istio certificate is reset.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: doserunner
+spec:
+  mtls:
+    mode: STRICT
+---
+# One exception: istiod is outside the mesh and fetches identity's JWKS in plain text (for RequestAuthentication).
+# Port 8081 accepts plain text, but identity's AuthorizationPolicy lets an unauthenticated peer reach only
+# /.well-known/jwks.json (a public key, public by design). Every other path still needs a mesh identity.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: identity-jwks
+  namespace: doserunner
+spec:
+  selector:
+    matchLabels: { app: identity-service }
+  mtls:
+    mode: STRICT
+  portLevelMtls:
+    "8081":
+      mode: PERMISSIVE

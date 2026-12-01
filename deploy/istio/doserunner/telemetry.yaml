@@ -1,0 +1,10 @@
+# Mesh-wide tracing through the otel-tracing provider (istio-install.yaml). 100 % sampling: demo cluster only.
+apiVersion: telemetry.istio.io/v1
+kind: Telemetry
+metadata:
+  name: mesh-default
+  namespace: istio-system
+spec:
+  tracing:
+    - providers: [{ name: otel-tracing }]
+      randomSamplingPercentage: 100

@@ -1,0 +1,35 @@
+# Single entry point. Prefix routes = the README REST table ("Istio routes the gateway by prefix").
+#   kubectl port-forward -n istio-system svc/istio-ingressgateway 8080:80   → http://localhost:8080/auth/login
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata:
+  name: doserunner
+  namespace: doserunner
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port: { number: 80, name: http, protocol: HTTP }
+      hosts: ["*"]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: doserunner-api
+  namespace: doserunner
+spec:
+  hosts: ["*"]
+  gateways: [doserunner]
+  http:
+    - name: identity
+      match: [{ uri: { prefix: /auth } }, { uri: { prefix: /admin } }, { uri: { prefix: /.well-known } }]
+      route: [{ destination: { host: identity-service, port: { number: 8081 } } }]
+    - name: order
+      match: [{ uri: { prefix: /orders } }, { uri: { prefix: /pharmacy } }, { uri: { prefix: /formulary } }]
+      route: [{ destination: { host: order-service, port: { number: 8082 } } }]
+    - name: dispatch                         # week 3: v1/v2 subsets for the dispatch-strategy-v2 canary
+      match: [{ uri: { prefix: /fleet } }]
+      route: [{ destination: { host: dispatch-service, port: { number: 8083 } } }]
+    - name: custody
+      match: [{ uri: { prefix: /custody } }]
+      route: [{ destination: { host: custody-service, port: { number: 8084 } } }]
