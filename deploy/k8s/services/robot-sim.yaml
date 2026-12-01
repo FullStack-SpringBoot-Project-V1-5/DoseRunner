@@ -1,0 +1,66 @@
+# robot-sim: simulated robots on Artemis (robot.* addresses). Nobody calls it over HTTP inside the mesh.
+# The ServiceAccount is the workload identity Istio puts in the mTLS certificate
+# (spiffe://cluster.local/ns/doserunner/sa/robot-sim): AuthorizationPolicies allow or deny callers by it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: robot-sim
+  namespace: doserunner
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: robot-sim
+  namespace: doserunner
+  labels: { app: robot-sim }
+spec:
+  selector: { app: robot-sim }
+  ports:
+    - { name: http, port: 8085, targetPort: 8085, appProtocol: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: robot-sim
+  namespace: doserunner
+  labels: { app: robot-sim, version: v1 }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: robot-sim }
+  template:
+    metadata:
+      labels: { app: robot-sim, version: v1 }
+      annotations:
+        # the JVM opens its DB / broker connections at startup: wait until Envoy can carry them
+        proxy.istio.io/config: '{ "holdApplicationUntilProxyStarts": true }'
+    spec:
+      serviceAccountName: robot-sim
+      containers:
+        - name: app
+          image: doserunner/robot-sim:dev
+          imagePullPolicy: IfNotPresent        # loaded into kind with 'kind load docker-image'
+          ports:
+            - { containerPort: 8085, name: http }
+          envFrom:
+            - configMapRef: { name: doserunner-common }
+          env:
+            - { name: SERVER_PORT, value: "8085" }
+            - { name: OTEL_SERVICE_NAME, value: robot-sim }
+            - { name: SPRING_ARTEMIS_USER, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_USER } } }
+            - { name: SPRING_ARTEMIS_PASSWORD, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_PASSWORD } } }
+            - { name: SIM_PHARMACY_X, valueFrom: { configMapKeyRef: { name: doserunner-common, key: DISPATCH_PHARMACY_X } } }
+            - { name: SIM_PHARMACY_Y, valueFrom: { configMapKeyRef: { name: doserunner-common, key: DISPATCH_PHARMACY_Y } } }
+          startupProbe:                        # Boot + Flyway: up to 2 min before liveness takes over
+            httpGet: { path: /actuator/health/liveness, port: 8085 }
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8085 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8085 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { memory: 768Mi }

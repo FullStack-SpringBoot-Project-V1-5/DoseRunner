@@ -1,0 +1,43 @@
+# JWT checked at the edge, before any service sees the request. The apps check it again (commons/sec), on purpose:
+# the compose stack and the tests have no mesh.
+apiVersion: security.istio.io/v1
+kind: RequestAuthentication
+metadata:
+  name: doserunner-jwt
+  namespace: istio-system
+spec:
+  selector:
+    matchLabels: { istio: ingressgateway }
+  jwtRules:
+    - issuer: doserunner-identity
+      jwksUri: http://identity-service.doserunner.svc.cluster.local:8081/.well-known/jwks.json
+      forwardOriginalToken: true             # the services validate it again and read the roles
+---
+# A bad or expired token is already refused (401) by RequestAuthentication. A request with no token at all would
+# pass it, so this policy refuses it (403), except for the two endpoints that issue / publish the keys.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: require-jwt
+  namespace: istio-system
+spec:
+  selector:
+    matchLabels: { istio: ingressgateway }
+  action: DENY
+  rules:
+    - from: [{ source: { notRequestPrincipals: ["*"] } }]
+      to: [{ operation: { notPaths: ["/auth/login", "/.well-known/jwks.json"] } }]
+---
+# Coarse role check at the edge: the user admin API needs an ADMIN token. Fine-grained checks stay in @PreAuthorize.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: admin-needs-admin-role
+  namespace: istio-system
+spec:
+  selector:
+    matchLabels: { istio: ingressgateway }
+  action: DENY
+  rules:
+    - to: [{ operation: { paths: ["/admin", "/admin/*"] } }]
+      when: [{ key: "request.auth.claims[roles]", notValues: ["ADMIN"] }]

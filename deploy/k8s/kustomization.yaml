@@ -1,0 +1,15 @@
+# DoseRunner on Kubernetes (kind + Istio). Full bring-up, including the ConfigMaps/Secret built from repo files:
+#   sh deploy/istio/up.sh
+# Manual:  kubectl apply -k deploy/k8s   (needs the ConfigMaps postgres-init, artemis-config and the Secret identity-jwt-key)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - namespace.yaml
+  - common-config.yaml
+  - infra/postgres.yaml
+  - infra/artemis.yaml
+  - services/identity-service.yaml
+  - services/order-service.yaml
+  - services/dispatch-service.yaml
+  - services/custody-service.yaml
+  - services/robot-sim.yaml
