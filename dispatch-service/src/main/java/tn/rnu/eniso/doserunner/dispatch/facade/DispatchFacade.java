@@ -99,7 +99,6 @@ public class DispatchFacade {
     public ReserveReply reserve(ReserveRequest request) {
         UUID order = validate(request.getOrder(), request.getDestination());
         if (request.getHoldSeconds() <= 0) throw new IllegalArgumentException("holdSeconds must be positive");
-        var route = route(request.getDestination());
         var fleet = lockFleet();
         var history = missions.findByOrderId(order);
         var hold = holds.find(order);
@@ -108,13 +107,15 @@ public class DispatchFacade {
         if (!history.isEmpty()) {
             var assigned = history.stream().filter(m -> m.getStatus() == MissionStatus.ASSIGNED).findFirst()
                 .orElseThrow(() -> new IllegalStateException("Terminal mission requires explicit reassignment"));
-            return reply(request, assigned.getRobot().getId(), hold.map(ReservationStore.Hold::eta).orElse(route.etaSeconds()), null);
+            return reply(request, assigned.getRobot().getId(), hold.map(ReservationStore.Hold::eta)
+                .orElseGet(() -> route(request.getDestination()).etaSeconds()), null);
         }
         if (hold.isPresent()) {
             var h = hold.get();
             return h.expires().isAfter(now()) ? reply(request, h.robot(), h.eta(), null)
                 : reply(request, null, null, "Reservation expired");
         }
+        var route = route(request.getDestination());
         var now = now();
         var excluded = holds.heldByOthers(order, now);
         var candidates = fleet.stream().filter(r -> !excluded.contains(r.getId()))
@@ -141,6 +142,8 @@ public class DispatchFacade {
         if (order == null || order.getOrderId() == null || destination == null || destination.getPoint() == null
             || destination.getWard() == null || destination.getWard().isBlank())
             throw new IllegalArgumentException("Missing order or destination");
+        if (destination.getPoint().getX() < 0 || destination.getPoint().getY() < 0)
+            throw new IllegalArgumentException("Grid coordinates must be nonnegative");
         return OrderValidatedFacade.uuid(order.getOrderId());
     }
     private RoutePlanner.Route route(Location destination) {

@@ -95,7 +95,7 @@ services:
 
   dispatch-service:
     <<: *service
-    build: { context: ../.., dockerfile: deploy/compose/Dockerfile, args: { MODULE: dispatch-service } }
+    build: { context: ../.., dockerfile: deploy/compose/Dockerfile.native, args: { MODULE: dispatch-service } }
     image: doserunner/dispatch-service:dev
     environment:
       <<: *service-env

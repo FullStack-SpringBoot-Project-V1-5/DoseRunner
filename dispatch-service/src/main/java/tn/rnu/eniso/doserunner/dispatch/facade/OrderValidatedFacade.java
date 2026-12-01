@@ -40,10 +40,12 @@ public class OrderValidatedFacade {
         UUID orderId = uuid(event.getOrderId());
         if (event.getOccurredAt() == null || event.getPharmacistId() == null || event.getPharmacistId().isBlank()
                 || event.getDestination() == null || event.getDestination().getWard() == null
+                || event.getDestination().getPoint() == null
                 || event.getDestination().getWard().isBlank() || traceId == null || traceId.isBlank()) {
             throw new IllegalArgumentException("Missing required event fields");
         }
-        var route = routes.plan(new GridPoint(properties.pharmacyX(), properties.pharmacyY()), event.getDestination().getPoint());
+        if (event.getDestination().getPoint().getX() < 0 || event.getDestination().getPoint().getY() < 0)
+            throw new IllegalArgumentException("Grid coordinates must be nonnegative");
         String hash = hash(codec.encode(event));
         store.lock();
         var previous = store.eventHashes(eventId);
@@ -54,6 +56,8 @@ public class OrderValidatedFacade {
         var mission = dispatch.assignValidated(orderId, event.getDestination(), event.getControlled())
                 .orElseThrow(() -> new IllegalStateException("No eligible robot; retry then DLQ"));
         if (!store.hasPublication(mission.getId())) {
+            // Existing publications retain their committed bytes even if routing later changes or fails.
+            var route = routes.plan(new GridPoint(properties.pharmacyX(), properties.pharmacyY()), event.getDestination().getPoint());
             String robotId = mission.getRobot().getId();
             String compartment = properties.compartments().get(robotId);
             if (compartment == null) throw new IllegalStateException("Missing compartment mapping for " + robotId);

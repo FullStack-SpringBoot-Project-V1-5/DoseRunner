@@ -43,6 +43,8 @@ class DispatchMessagingIT {
     @Autowired OrderValidatedFacade facade;
     @Autowired DispatchMessageStore store;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    tn.rnu.eniso.doserunner.dispatch.bo.RoutePlanner routes;
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     tn.rnu.eniso.doserunner.dispatch.pres.OrderValidatedListener listener;
 
     @BeforeEach void reset() {
@@ -100,6 +102,10 @@ class DispatchMessagingIT {
             assertThat(count("missions")).isEqualTo(1);
             assertThat(jdbc.queryForObject("SELECT status FROM robots WHERE id='R-01'",String.class)).isEqualTo("BUSY");
             assertThat(relay.relayNext()).isTrue();
+            byte[] committedAssigned = jdbc.queryForObject("SELECT assigned FROM dispatch_outbox", byte[].class);
+            byte[] committedCommand = jdbc.queryForObject("SELECT command FROM dispatch_outbox", byte[].class);
+            org.mockito.Mockito.doThrow(new RuntimeException("synthetic routing outage")).when(routes)
+                .plan(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
             var am=events.receive(5000); var cm=commands.receive(5000);
             assertThat(am).isInstanceOf(BytesMessage.class); assertThat(cm).isInstanceOf(BytesMessage.class);
             var assigned=messages.fromMessage(am,RobotAssigned.class);
@@ -140,6 +146,8 @@ class DispatchMessagingIT {
             facade.process(another,"trace");
             assertThat(count("dispatch_inbox")).isEqualTo(2); assertThat(count("dispatch_outbox")).isEqualTo(1);
             assertThat(count("missions")).isEqualTo(1); assertThat(relay.relayNext()).isFalse();
+            assertThat(jdbc.queryForObject("SELECT assigned FROM dispatch_outbox", byte[].class)).isEqualTo(committedAssigned);
+            assertThat(jdbc.queryForObject("SELECT command FROM dispatch_outbox", byte[].class)).isEqualTo(committedCommand);
         }
     }
     @Test void concurrentDuplicatesAndSequencePersistence() throws Exception {

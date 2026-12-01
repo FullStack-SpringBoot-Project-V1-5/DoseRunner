@@ -12,12 +12,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tn.rnu.eniso.doserunner.contracts.common.*;
 import tn.rnu.eniso.doserunner.contracts.grpc.*;
 import tn.rnu.eniso.doserunner.contracts.events.OrderValidated;
 import tn.rnu.eniso.doserunner.dispatch.config.FleetGrpcServer;
+import tn.rnu.eniso.doserunner.dispatch.bo.RoutePlanner;
 import tn.rnu.eniso.doserunner.dispatch.facade.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -32,6 +34,7 @@ class FleetGrpcIT extends PostgresTestSupport {
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
     @MockitoBean Clock clock;
+    @MockitoSpyBean RoutePlanner routes;
     ManagedChannel channel;
     final Instant now = Instant.parse("2026-11-30T10:00:00Z");
 
@@ -86,6 +89,40 @@ class FleetGrpcIT extends PostgresTestSupport {
         assertStatus(() -> reserve(r), Status.Code.FAILED_PRECONDITION);
         r.setHoldSeconds(120); r.setDestination(new Location("OTHER", null, new GridPoint(3,4)));
         assertStatus(() -> reserve(r), Status.Code.FAILED_PRECONDITION);
+    }
+    @Test void storedReservationRepliesSurviveRoutingFailureBeforeAndAfterConsumption() {
+        var r = request(); var first = reserve(r);
+        var expiry = jdbc.queryForObject("SELECT expires_at FROM fleet_reservations", java.sql.Timestamp.class);
+        doThrow(new RuntimeException("synthetic routing outage")).when(routes).plan(any(), any());
+        assertThat(reserve(r)).isEqualTo(first);
+        var conflicting = ReserveRequest.newBuilder(r).setControlled(true).build();
+        assertStatus(() -> reserve(conflicting), Status.Code.FAILED_PRECONDITION);
+        when(clock.instant()).thenReturn(now.plusSeconds(120));
+        var expired = reserve(r);
+        assertThat(expired.getReserved()).isFalse();
+        assertThat(expired.getReason()).isEqualTo("Reservation expired");
+        assertThat(jdbc.queryForObject("SELECT expires_at FROM fleet_reservations", java.sql.Timestamp.class)).isEqualTo(expiry);
+        // Consume the existing hold with the real planner, then make routing unavailable again.
+        org.mockito.Mockito.reset(routes);
+        when(clock.instant()).thenReturn(now);
+        validated.process(event(r), "consume");
+        doThrow(new RuntimeException("synthetic routing outage")).when(routes).plan(any(), any());
+        assertThat(reserve(r)).isEqualTo(first);
+        assertThat(count("missions")).isOne();
+        assertThat(count("fleet_reservations")).isOne();
+    }
+    @Test void newRoutingFailureRollsBackMissionHoldConsumptionAndPublication() {
+        var r = request(); var first = reserve(r);
+        doThrow(new RuntimeException("synthetic routing outage")).when(routes).plan(any(), any());
+        assertThatThrownBy(() -> validated.process(event(r), "failed-route")).hasMessage("synthetic routing outage");
+        for (String table : List.of("missions", "dispatch_inbox", "dispatch_outbox", "dispatch_command_sequence"))
+            assertThat(count(table)).as(table).isZero();
+        assertThat(jdbc.queryForObject("SELECT consumed FROM fleet_reservations", Boolean.class)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM robots WHERE status='BUSY'", Integer.class)).isZero();
+        assertThat(reserve(r)).isEqualTo(first);
+        assertStatus(() -> reserve(request()), Status.Code.INTERNAL);
+        assertStatus(() -> eta(request()), Status.Code.INTERNAL);
+        assertThat(count("fleet_reservations")).isOne();
     }
     @Test void exactExpiryReleasesRobotWithoutCleanupAndNeverRenews() {
         jdbc.update("UPDATE robots SET status='OFFLINE' WHERE id <> 'R-01'");

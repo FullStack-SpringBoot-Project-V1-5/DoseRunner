@@ -282,6 +282,9 @@ exceptions roll back for the broker's configured three deliveries then DLQ.
 
 - Pharmacy is configurable, default `(0,0)`. `RoutePlanner` is replaceable;
   `ManhattanRoutePlanner` walks X first, then Y without obstacle assumptions.
+  C016's [floor loader and inactive native adapter](../docs/C016_NATIVE_ROUTING.md)
+  are prepared; native routing is not enabled until Chouket's real FFM binding
+  and integration verification are available.
 - RobotAssigned.path includes both endpoints. MissionCommand.waypoints omits
   the pharmacy; identical endpoints mean singleton path, empty waypoints, ETA 0.
   ETA counts grid movements at one cell/second. Robot-to-pharmacy travel is excluded.
