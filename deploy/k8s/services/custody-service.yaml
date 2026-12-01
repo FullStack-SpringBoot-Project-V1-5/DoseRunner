@@ -1,0 +1,83 @@
+# custody-service: hash-chained, Ed25519-signed custody ledger (FFM image: libsodium + libroute).
+# The ServiceAccount is the workload identity Istio puts in the mTLS certificate
+# (spiffe://cluster.local/ns/doserunner/sa/custody-service): AuthorizationPolicies allow or deny callers by it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: custody-service
+  namespace: doserunner
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: custody-service
+  namespace: doserunner
+  labels: { app: custody-service }
+spec:
+  selector: { app: custody-service }
+  ports:
+    - { name: http, port: 8084, targetPort: 8084, appProtocol: http }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: custody-service
+  namespace: doserunner
+  labels: { app: custody-service, version: v1 }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }           # the key volume is ReadWriteOnce
+  selector:
+    matchLabels: { app: custody-service }
+  template:
+    metadata:
+      labels: { app: custody-service, version: v1 }
+      annotations:
+        # the JVM opens its DB / broker connections at startup: wait until Envoy can carry them
+        proxy.istio.io/config: '{ "holdApplicationUntilProxyStarts": true }'
+    spec:
+      serviceAccountName: custody-service
+      containers:
+        - name: app
+          image: doserunner/custody-service:dev
+          imagePullPolicy: IfNotPresent        # loaded into kind with 'kind load docker-image'
+          ports:
+            - { containerPort: 8084, name: http }
+          envFrom:
+            - configMapRef: { name: doserunner-common }
+          env:
+            - { name: SERVER_PORT, value: "8084" }
+            - { name: OTEL_SERVICE_NAME, value: custody-service }
+            - { name: SPRING_ARTEMIS_USER, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_USER } } }
+            - { name: SPRING_ARTEMIS_PASSWORD, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_PASSWORD } } }
+            - { name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://postgres:5432/custody" }
+            - { name: SPRING_DATASOURCE_USERNAME, value: custody }
+            - { name: SPRING_DATASOURCE_PASSWORD, valueFrom: { secretKeyRef: { name: doserunner-db, key: CUSTODY_DB_PASSWORD } } }
+            - { name: CUSTODY_SIGNING_KEY_FILE, value: /app/secrets/custody-ed25519.sk }
+          startupProbe:                        # Boot + Flyway: up to 2 min before liveness takes over
+            httpGet: { path: /actuator/health/liveness, port: 8084 }
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8084 }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8084 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { memory: 768Mi }
+          volumeMounts:
+            - { name: custody-keys, mountPath: /app/secrets }
+      volumes:
+        - name: custody-keys
+          persistentVolumeClaim: { claimName: custody-keys }   # the Ed25519 key must survive restarts
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: custody-keys
+  namespace: doserunner
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 16Mi } }
