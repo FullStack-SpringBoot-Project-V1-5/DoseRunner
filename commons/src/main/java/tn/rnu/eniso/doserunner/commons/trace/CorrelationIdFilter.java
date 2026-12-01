@@ -34,30 +34,40 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String traceId = resolveTraceId(request.getHeader(TraceHeaders.TRACEPARENT),
-                request.getHeader(TraceHeaders.REQUEST_ID));
+        String traceparent = request.getHeader(TraceHeaders.TRACEPARENT);
+        String traceId = resolveTraceId(traceparent, request.getHeader(TraceHeaders.REQUEST_ID));
         MDC.put(TraceHeaders.MDC_TRACE_ID, traceId);
+        // kept for the outgoing calls this request makes (Istio needs the headers forwarded to link the spans)
+        TraceContext.open(traceId, traceparent, request.getHeader(TraceHeaders.TRACESTATE));
         // also as a request attribute: it survives into the /error dispatch, after the MDC is cleared
         request.setAttribute(TraceHeaders.MDC_TRACE_ID, traceId);
         response.setHeader(TraceHeaders.REQUEST_ID, traceId);
         try {
             chain.doFilter(request, response);
         } finally {
+            TraceContext.clear();
             MDC.remove(TraceHeaders.MDC_TRACE_ID);
         }
     }
 
     static String resolveTraceId(String traceparent, String requestId) {
-        if (traceparent != null) {
-            Matcher m = TRACEPARENT.matcher(traceparent.trim());
-            if (m.matches() && !INVALID_TRACE_ID.equals(m.group(1))) {
-                return m.group(1);
-            }
+        String fromTraceparent = traceIdOf(traceparent);
+        if (fromTraceparent != null) {
+            return fromTraceparent;
         }
         if (requestId != null && SAFE_REQUEST_ID.matcher(requestId.trim()).matches()) {
             return requestId.trim();
         }
         return newTraceId();
+    }
+
+    /** The trace-id of a valid W3C traceparent, or null. */
+    static String traceIdOf(String traceparent) {
+        if (traceparent == null) {
+            return null;
+        }
+        Matcher m = TRACEPARENT.matcher(traceparent.trim());
+        return m.matches() && !INVALID_TRACE_ID.equals(m.group(1)) ? m.group(1) : null;
     }
 
     /** 32 lowercase hex chars: same shape as a W3C trace-id, so it can be propagated as-is. */

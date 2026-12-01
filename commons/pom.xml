@@ -41,6 +41,12 @@
             <artifactId>spring-boot-starter-security-oauth2-resource-server</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- Optional: TraceHeadersGrpc*Interceptor, for the services that use gRPC (contracts brings grpc-api). -->
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-api</artifactId>
+            <optional>true</optional>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>
@@ -50,6 +56,16 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-inprocess</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-stub</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
