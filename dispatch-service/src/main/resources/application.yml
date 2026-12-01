@@ -37,6 +37,7 @@ doserunner:
       - /ui/**          # fleet board stays open until the UI gets its own login (team decision pending)
 
 dispatch:
+  strategy: ${DISPATCH_STRATEGY:v1}
   grpc:
     enabled: ${DISPATCH_GRPC_ENABLED:true}
     address: ${DISPATCH_GRPC_ADDRESS:127.0.0.1}

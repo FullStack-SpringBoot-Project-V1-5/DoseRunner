@@ -14,6 +14,10 @@
     <description>DispatchStrategy v2 (load-aware) plugin jar, discovered through ServiceLoader (owner: C).</description>
 
     <dependencies>
+        <dependency>
+            <groupId>tn.rnu.eniso.doserunner</groupId>
+            <artifactId>dispatch-strategy-spi</artifactId>
+        </dependency>
 
         <dependency>
             <groupId>org.springframework.boot</groupId>

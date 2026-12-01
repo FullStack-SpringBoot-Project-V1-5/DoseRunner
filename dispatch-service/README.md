@@ -410,3 +410,23 @@ Reservations are durable expiring holds; only OrderValidated creates missions
 and outgoing commands. See [C015 behavior, configuration and limitations](../docs/C015_FLEET_GRPC.md).
 Plaintext has no gRPC caller authentication; use trusted networking. Joint I4
 with Chbel remains pending.
+
+
+## Partial C017 — LoadAwareStrategy v2 plugin and environment-based selection
+
+`DISPATCH_STRATEGY=v1|v2` selects a ServiceLoader provider at startup; unset defaults
+to v1. Blank/unknown values or a missing selected provider fail startup. V1 keeps
+its nearest-IDLE/battery >=20/ID tie policy and makes no workload query.
+
+The separately packaged `dispatch-strategy-v2` JAR ships under `BOOT-INF/lib`. It
+uses the Java-only `dispatch-strategy-spi` module, whose existing public class names
+and candidate record shape are preserved. V2 requires IDLE, battery >=20 and zero
+actual database ASSIGNED missions, then minimizes normalized distance/battery
+score with fixed 60/40 weights and lexicographic ID ties. Holds, transaction/lock
+order, C005 committed publications and C015 immutable reservation replies retain
+their existing semantics. No mission queue or BUSY assignment is introduced.
+
+**C017 remains partial/in_progress:** outstanding assignments are an eligibility
+guard, not waiting queue depth. True queue-sensitive ranking remains outstanding;
+no completion feedback or automatic BUSY release is added. See
+[the implementation, approved decisions and verification](../docs/C017_LOAD_AWARE_STRATEGY.md).

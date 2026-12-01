@@ -14,6 +14,15 @@
     <description>Robot fleet, missions, DispatchStrategy SPI, gRPC server (owner: C (Artemis))</description>
 
     <dependencies>
+        <dependency>
+            <groupId>tn.rnu.eniso.doserunner</groupId>
+            <artifactId>dispatch-strategy-spi</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>tn.rnu.eniso.doserunner</groupId>
+            <artifactId>dispatch-strategy-v2</artifactId>
+            <scope>runtime</scope>
+        </dependency>
         <dependency><groupId>io.grpc</groupId><artifactId>grpc-netty-shaded</artifactId></dependency>
         <dependency><groupId>io.grpc</groupId><artifactId>grpc-stub</artifactId></dependency>
         <dependency>

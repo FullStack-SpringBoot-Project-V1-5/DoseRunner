@@ -42,6 +42,7 @@ class DispatchFacadeTest {
         order.verify(entityManager).refresh(robot);
         order.verify(missions).findByOrderId(orderId);
         order.verify(missions).save(assigned);
+        verify(missions, never()).outstandingCounts();
     }
 
     @Test

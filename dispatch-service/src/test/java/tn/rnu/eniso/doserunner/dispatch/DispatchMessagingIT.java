@@ -42,6 +42,7 @@ class DispatchMessagingIT {
     @Autowired OutboxRelay relay;
     @Autowired OrderValidatedFacade facade;
     @Autowired DispatchMessageStore store;
+    @Autowired org.springframework.core.env.Environment environment;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     tn.rnu.eniso.doserunner.dispatch.bo.RoutePlanner routes;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
@@ -159,6 +160,7 @@ class DispatchMessagingIT {
         }
         assertThat(count("missions")).isEqualTo(1); assertThat(count("dispatch_outbox")).isEqualTo(1);
         jdbc.update("UPDATE robots SET status='IDLE' WHERE id='R-01'");
+        jdbc.update("UPDATE missions SET status='COMPLETED' WHERE robot_id='R-01'");
         facade.process(OrderValidatedListenerTest.event(),"trace");
         assertThat(jdbc.queryForList("SELECT command_seq FROM dispatch_outbox ORDER BY id",Integer.class)).containsExactly(1,2);
         assertThatThrownBy(() -> facade.process(OrderValidated.newBuilder(e).setControlled(false).build(),"trace"))
@@ -257,7 +259,8 @@ class DispatchMessagingIT {
                 "--spring.artemis.broker-url=tcp://"+BROKER.getHost()+":"+BROKER.getMappedPort(61616),
                 "--spring.artemis.user=c004","--spring.artemis.password=c004-test-password",
                 "--dispatch.messaging.listener-enabled=false","--dispatch.messaging.relay-enabled=true",
-                "--dispatch.messaging.relay-delay-ms=50"};
+                "--dispatch.messaging.relay-delay-ms=50", "--dispatch.grpc.port=0",
+                "--dispatch.strategy="+environment.getProperty("dispatch.strategy", "v1")};
         try(var restarted=new org.springframework.boot.builder.SpringApplicationBuilder(DispatchServiceApplication.class)
                 .web(org.springframework.boot.WebApplicationType.NONE).run(args)) {
             until(() -> jdbc.queryForObject("SELECT count(*) FROM dispatch_outbox WHERE sent_at IS NULL",Integer.class)==0);
@@ -265,6 +268,7 @@ class DispatchMessagingIT {
             recovered.process(e,"trace");
             assertThat(count("missions")).isOne(); assertThat(count("dispatch_outbox")).isOne();
             jdbc.update("UPDATE robots SET status='IDLE' WHERE id='R-01'");
+            jdbc.update("UPDATE missions SET status='COMPLETED' WHERE robot_id='R-01'");
             recovered.process(OrderValidatedListenerTest.event(),"trace");
             until(() -> jdbc.queryForObject("SELECT count(*) FROM dispatch_outbox WHERE sent_at IS NULL",Integer.class)==0);
             assertThat(jdbc.queryForList("SELECT command_seq FROM dispatch_outbox ORDER BY id",Integer.class)).containsExactly(1,2);

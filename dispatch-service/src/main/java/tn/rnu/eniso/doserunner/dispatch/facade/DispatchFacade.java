@@ -74,7 +74,7 @@ public class DispatchFacade {
         var candidates = fleet.stream().filter(r -> !excluded.contains(r.getId()))
                 .filter(r -> active.isEmpty() || r.getId().equals(active.get().robot())).map(robot -> new RobotCandidate(robot.getId(), robot.getX(),
                 robot.getY(), robot.getBattery(), robot.getStatus())).toList();
-        return strategy.select(candidates, pickupX, pickupY).map(selected -> {
+        return select(candidates, pickupX, pickupY).map(selected -> {
             Robot robot = fleet.stream().filter(candidate -> candidate.getId().equals(selected.id()))
                     .findFirst().orElseThrow();
             robot.setStatus(RobotStatus.BUSY);
@@ -90,7 +90,7 @@ public class DispatchFacade {
         var excluded = holds.heldByOthers(order, now());
         var candidates = robots.findAll().stream().filter(r -> !excluded.contains(r.getId()))
             .map(r -> new RobotCandidate(r.getId(), r.getX(), r.getY(), r.getBattery(), r.getStatus())).toList();
-        var selected = strategy.select(candidates, properties.pharmacyX(), properties.pharmacyY());
+        var selected = select(candidates, properties.pharmacyX(), properties.pharmacyY());
         return new EtaReply(request.getOrder(), selected.isPresent(), selected.isPresent() ? route.etaSeconds() : null,
             selected.map(r -> new RobotRef(r.id())).orElse(null));
     }
@@ -120,12 +120,19 @@ public class DispatchFacade {
         var excluded = holds.heldByOthers(order, now);
         var candidates = fleet.stream().filter(r -> !excluded.contains(r.getId()))
             .map(r -> new RobotCandidate(r.getId(), r.getX(), r.getY(), r.getBattery(), r.getStatus())).toList();
-        var selected = strategy.select(candidates, properties.pharmacyX(), properties.pharmacyY());
+        var selected = select(candidates, properties.pharmacyX(), properties.pharmacyY());
         if (selected.isEmpty()) return reply(request, null, null, "No eligible idle robot");
         String robot = selected.get().id();
         holds.insert(new ReservationStore.Hold(order, robot, codec.encode(request), codec.encode(request.getDestination()),
             request.getControlled(), route.etaSeconds(), now.plusSeconds(request.getHoldSeconds()), false));
         return reply(request, robot, route.etaSeconds(), null);
+    }
+
+    private Optional<RobotCandidate> select(java.util.List<RobotCandidate> candidates, int pickupX, int pickupY) {
+        var counts = strategy.requiresWorkload() ? missions.outstandingCounts().stream().collect(
+                java.util.stream.Collectors.toUnmodifiableMap(MissionRepository.OutstandingCount::getRobotId,
+                        MissionRepository.OutstandingCount::getAssignedCount)) : java.util.Map.<String, Long>of();
+        return strategy.select(candidates, pickupX, pickupY, counts);
     }
 
     private java.util.List<Robot> lockFleet() {
