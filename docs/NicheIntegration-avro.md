@@ -1,6 +1,6 @@
 # Niche integration — Apache Avro (owner: Chbel)
 
-Status: **week 1 done, integrations I2 and I3 proven** (see §6 and §9). Avro is the single contract language of DoseRunner, for async messages on
+Status: **week 1 done, I2 and I3 proven (§9); week 2 saga, compensation, I4 and schema evolution done (§10)**. Avro is the single contract language of DoseRunner, for async messages on
 Artemis and for sync gRPC calls between order-service and dispatch-service.
 
 ## 1. Why Avro (the problem it solves)
@@ -112,8 +112,10 @@ How the codec handles two versions at once: the decoder resolves the writer sche
 `readerOnCurrentSchemaReadsBytesFromANewerRegisteredWriterSchema` writes a RobotTelemetry that has an extra
 `temperatureC` field and reads it back as the current `RobotTelemetry` class.
 
-Week 2 (not in this PR): `RobotTelemetry` v2 (`status` enum + `temperatureC`), plus the CI compatibility job that
-turns a breaking schema PR red.
+Week 2: the v1 → v2 evolution of `RobotTelemetry` (`status` enum with default `UNKNOWN`, nullable `temperatureC`) is
+proven in `RobotTelemetryEvolutionTest`: v1 writer + v2 reader, v2 writer + v1 reader, and a v3 that adds a field
+without a default is rejected by `SchemaCompatibility`. The CI job `avro-compat` compares every `.avsc` of a PR with
+the one on `develop` and fails when a schema is not backward compatible (§10).
 
 ## 5. Delivery guarantees and their limits
 
@@ -196,3 +198,59 @@ robot-sim moves, one traceId in the logs of identity, order, dispatch and robot-
 Known issue in the gate script (owner: deploy): `week1-gate.sh` builds `docker compose -f $HERE/...` without
 quotes, so on a clone whose path contains a space every `logs` check reports FAIL even when the flow works.
 Quoting the compose file path fixes it.
+
+## 10. Week 2: order saga, compensation, I4 and the schema gate
+
+### 10.1 Saga in order-service
+order-service listens on `doserunner.events::order-service` (`SagaEventListener` → `SagaFacade` → `SagaBO`) and moves
+the order through the states agreed on day 8:
+`PLACED → VALIDATED → ASSIGNED → PICKED_UP → DELIVERED`, plus `MANUAL_DELIVERY` and `CANCELLED`
+(`V4__saga_state.sql` migrates old `COMPLETED` / `REJECTED` rows).
+
+| Event | Effect |
+|---|---|
+| `RobotAssigned` | `VALIDATED → ASSIGNED`, stores robot, mission and ETA. The same mission again is ignored, another mission is rejected |
+| `PickupConfirmed` | `ASSIGNED → PICKED_UP` for the assigned robot only; the reserved stock is consumed |
+| `DeliveryConfirmed` | `PICKED_UP → DELIVERED`, stores the receiving nurse |
+| `MissionAborted` | before pickup: back to `VALIDATED` (or `MANUAL_DELIVERY` + stock released once the dispatch deadline passed); after pickup: `MANUAL_DELIVERY` |
+| `DispatchTimedOut` | **compensation**: an order still `VALIDATED` goes to `MANUAL_DELIVERY` and its stock is released; ignored once the order moved on |
+
+- **Idempotence:** table `processed_event(event_id PK)`. The `eventId` is inserted in the same transaction as the
+  state change, so a redelivered event is a `DUPLICATE` and changes nothing.
+- **Out of order:** an event that arrives too early (for example `PickupConfirmed` before `RobotAssigned`) throws
+  `SagaEventNotApplicableYetException`; the transaction rolls back and Artemis redelivers it (1 s × 2, max 3), so it
+  is applied once the earlier event is in. An event that can never apply (unknown order, bad UUID, wrong robot) ends
+  in the DLQ.
+- The REST handovers `POST /pharmacy/orders/{id}/pickup` and `POST /orders/{id}/delivery` apply the same rules and
+  publish `PickupConfirmed` / `DeliveryConfirmed`. Their own `eventId` is recorded first, so the echo that comes back
+  from the broker is a duplicate.
+
+### 10.2 I4: ETA over gRPC with a circuit breaker
+`GET /orders/{id}/eta` calls dispatch's `FleetService/GetEta` (Avro over gRPC) through Resilience4j: a deadline
+(1 s), a `Retry` (2 attempts, transient codes only) and a `CircuitBreaker` named `dispatch`. When dispatch is down or
+the breaker is open, the answer is the fallback **"ETA unknown, order queued"**, and `/actuator/circuitbreakers`
+shows the state (`OPEN`, failure rate, not-permitted calls).
+
+Resilience4j is wired programmatically (registry + decorators) instead of `@CircuitBreaker` annotations. The only
+Spring starter in the 2.4.0 BOM is `resilience4j-spring-boot3`; it references
+`org.springframework.boot.actuate.health.HealthIndicator` and `HealthContributorAutoConfiguration`, which no longer
+exist in Spring Boot 4.1, so the starter does not load. The behaviour (breaker + fallback + retry + timeout) is the
+same as the blueprint asks.
+
+### 10.3 Tests
+| Test | What it proves |
+|---|---|
+| `SagaBOTest` (21) | every transition, the ignored / rejected / retried-later cases, the compensation |
+| `OrderSagaIT` (7, Postgres + Artemis, dispatch stubbed by sending its events) | happy path, duplicates, timeout compensation, timeout after assignment ignored, abort before / after pickup, out-of-order pickup applied on redelivery, unknown order in the DLQ |
+| `OrderHandoverIT` (3) | pickup / delivery REST, roles, 409 out of order, published events and their traceId |
+| `FleetEtaClientTest` (7, in-process gRPC) | deadline, retry on transient codes only, breaker opens and refuses calls |
+| `OrderEtaIT` (3) | dispatch unreachable → fallback message and breaker `OPEN` on `/actuator/circuitbreakers` |
+| `RobotTelemetryEvolutionTest` (6), `SchemaCompatibilityGateTest` (6) | v1 / v2 both ways, breaking v3 rejected, the CI gate |
+
+### 10.4 Open points (other owners)
+- The production `RobotTelemetry.avsc` stays v1 for now: switching it to v2 removes the 4-argument constructor still
+  used by dispatch-service tests and robot-link (`RobotLinkExample`, `RobotLinkIT`). Owners: Gueddes, Knani.
+- Compose: dispatch's gRPC server binds `127.0.0.1` by default. For I4 on the stack, dispatch needs
+  `DISPATCH_GRPC_ADDRESS=0.0.0.0` and order-service `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service`. Owner: deploy.
+- A robot assigned after the dispatch timeout still moves while the order stays `MANUAL_DELIVERY`. Dispatch should
+  cancel that mission when it sees the timeout. Owner: Gueddes.
