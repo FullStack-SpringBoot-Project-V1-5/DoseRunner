@@ -191,6 +191,33 @@ class RobotLinkIT {
                 && frame.getClassName().startsWith("org.apache.activemq.artemis"));
     }
     @Test void packagedHandoffRunsOnActualJava11() throws Exception {
+        verifyJava11("tcp://c007-broker:61616?callTimeout=2000&reconnectAttempts=0");
+    }
+
+    @Test void java11HandoffConnectsInsideSynchronizedHaNetwork() throws Exception {
+        try (var primary = haBroker("primary"); var backup = haBroker("backup")) {
+            primary.start(); backup.start();
+            factory.close();
+            factory = new ActiveMQConnectionFactory("tcp://" + primary.getHost() + ":" + primary.getMappedPort(61616)
+                + "?ha=true&reconnectAttempts=-1&initialConnectAttempts=0&callTimeout=2000");
+            verifyJava11("(tcp://artemis:61616,tcp://artemis-backup:61616)?ha=true&reconnectAttempts=-1&initialConnectAttempts=0&callTimeout=2000");
+            assertEquals(0, backup.execInContainer("/bin/bash", "/opt/doserunner/health-ha.sh").getExitCode());
+        }
+    }
+
+    GenericContainer<?> haBroker(String role) {
+        return new GenericContainer<>("apache/activemq-artemis:2.44.0")
+            .withNetwork(NETWORK).withNetworkAliases(role.equals("primary") ? "artemis" : "artemis-backup")
+            .withEnv("ARTEMIS_HA_ROLE", role).withEnv("ARTEMIS_CLUSTER_PASSWORD", "c018-java11-cluster-secret")
+            .withEnv("ARTEMIS_USER", "c007").withEnv("ARTEMIS_PASSWORD", "c007-test")
+            .withEnv("ANONYMOUS_LOGIN", "false").withExposedPorts(61616)
+            .withCopyFileToContainer(MountableFile.forHostPath(ROOT.resolve("deploy/artemis")), "/opt/doserunner")
+            .withCreateContainerCmdModifier(c -> c.withEntrypoint("/bin/bash", "/opt/doserunner/start-ha-broker.sh"))
+            .withCommand("run").waitingFor(Wait.forSuccessfulCommand("/bin/bash /opt/doserunner/health-ha.sh"))
+            .withStartupTimeout(Duration.ofSeconds(120));
+    }
+
+    private void verifyJava11(String brokerUrl) throws Exception {
         Path probe=TARGET.resolve("java11-probe");Files.createDirectories(probe);
         List<Path> jars;
         try(var paths=Files.list(TARGET.resolve("lib"))) { jars=paths.filter(p->p.toString().endsWith(".jar")).toList(); }
@@ -213,9 +240,13 @@ class RobotLinkIT {
         try(Connection conn=connection();Session s=conn.createSession();MessageConsumer telemetry=s.createConsumer(
                 s.createQueue(Addresses.fqqn(Addresses.ROBOT_TELEMETRY,Addresses.QUEUE_DISPATCH_TELEMETRY)),"robotId = 'JAVA11'")) {
             conn.start();
-            try(GenericContainer<?> runtime=java11("Java11Probe", "tcp://c007-broker:61616?callTimeout=2000&reconnectAttempts=0")
+            try(GenericContainer<?> runtime=java11("Java11Probe", brokerUrl)
                     .withCopyFileToContainer(MountableFile.forHostPath(probe),"/handoff/probe")) {
                 runtime.start();assertTrue(runtime.getLogs().contains("JAVA11_LINK_OK"),runtime.getLogs());
+                if (brokerUrl.contains("ha=true")) {
+                    assertTrue(runtime.getLogs().contains("JAVA11_HA_SETTINGS_OK"), runtime.getLogs());
+                    assertTrue(runtime.getLogs().contains("artemis-jakarta-client-2.38.0.jar"), runtime.getLogs());
+                }
                 System.out.println(runtime.getLogs());
             }
             Message raw=telemetry.receive(5000);assertNotNull(raw);assertEquals(DeliveryMode.PERSISTENT,raw.getJMSDeliveryMode());

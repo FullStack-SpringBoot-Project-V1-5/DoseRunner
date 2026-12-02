@@ -57,7 +57,7 @@ class ArtemisBrokerIT {
         }
     }
 
-    private static void assertRetrySettings(String settings) {
+    static void assertRetrySettings(String settings) {
         assertThat(settings).containsPattern("\"maxDeliveryAttempts\"\\s*:\\s*3\\s*[,}]")
                 .containsPattern("\"redeliveryDelay\"\\s*:\\s*1000\\s*[,}]")
                 .containsPattern("\"redeliveryMultiplier\"\\s*:\\s*2(?:\\.0)?\\s*[,}]")
@@ -86,7 +86,7 @@ class ArtemisBrokerIT {
         assertThat(types).containsExactly(routing);
     }
 
-    private Object management(Session session, String resource, String name, Object... arguments) throws Exception {
+    static Object management(Session session, String resource, String name, Object... arguments) throws Exception {
         TemporaryQueue replies = session.createTemporaryQueue();
         try (var consumer = session.createConsumer(replies);
              var producer = session.createProducer(session.createQueue("activemq.management"))) {

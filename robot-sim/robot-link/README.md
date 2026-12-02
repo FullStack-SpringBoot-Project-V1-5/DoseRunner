@@ -5,6 +5,19 @@ records from `robot.commands` with an exact `robotId` selector and publishes fro
 `RobotTelemetry` v1 on the multicast `robot.telemetry` address. There is no ROS,
 Spring, database, movement engine, scheduler, or robot execution state in this library.
 
+C018 verifies this same Java 11 artifact/client 2.38.0 inside an isolated,
+synchronized Artemis primary/backup network. Pass the caller-owned factory this
+URL from a container on that network:
+
+```text
+(tcp://artemis:61616,tcp://artemis-backup:61616)?ha=true&reconnectAttempts=-1&initialConnectAttempts=0&callTimeout=2000
+```
+
+Initial connection attempts remain finite. Transport HA does not resolve uncertain
+JMS settlement; the recovery rules below still apply. Host/external ROS advertised
+addresses and actual ROS-container integration are deferred to C023. See
+[C018 deployment and manual recovery](../../docs/C018_ARTEMIS_HA.md).
+
 This standalone Maven build lives under Gueddes's `robot-sim/` ownership but is
 independent of the Boot application and its Java 25 dependencies. It is **not in
 the root reactor**; run both verification commands below. The simulator does not

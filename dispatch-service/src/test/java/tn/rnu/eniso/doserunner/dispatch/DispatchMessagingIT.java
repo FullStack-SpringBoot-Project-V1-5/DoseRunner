@@ -189,6 +189,62 @@ class DispatchMessagingIT {
         assertThat(relay.relayNext()).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM dispatch_outbox WHERE sent_at IS NULL",Integer.class)).isZero();
     }
+
+    @Test void haReconnectHoldsDatabaseCoordinationLockUntilPublicationSettles() throws Exception {
+        facade.process(OrderValidatedListenerTest.event(), "c018-lock-probe");
+        String url = "tcp://" + BROKER.getHost() + ":" + BROKER.getMappedPort(61616)
+            + "?ha=true&reconnectAttempts=-1&initialConnectAttempts=0&callTimeout=2000"
+            + "&clientFailureCheckPeriod=250&connectionTTL=1000";
+        try (var ha = new org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory(url,
+                "c004", "c004-test-password")) {
+            var cached = new org.springframework.jms.connection.CachingConnectionFactory(ha);
+            cached.setReconnectOnException(false);
+            var template = new org.springframework.jms.core.JmsTemplate(cached);
+            template.setSessionTransacted(true);
+            var publisher = new tn.rnu.eniso.doserunner.dispatch.messaging.DispatchEventPublisher(template, codec, messages);
+            var manager = new org.springframework.jdbc.datasource.DataSourceTransactionManager(jdbc.getDataSource());
+            var transaction = new org.springframework.transaction.support.TransactionTemplate(manager);
+            var executor = Executors.newSingleThreadExecutor();
+            var docker = BROKER.getDockerClient();
+            boolean paused = false;
+            try {
+                // Establish the actual connection first; initial connection attempts remain finite.
+                try (var c = cached.createConnection(); var session = c.createSession(true, Session.SESSION_TRANSACTED)) {
+                    session.commit();
+                }
+                docker.pauseContainerCmd(BROKER.getContainerId()).exec(); paused = true;
+                long started = System.nanoTime();
+                var publication = executor.submit(() -> transaction.execute(status -> new OutboxRelay(store, publisher).relayNext()));
+                until(() -> jdbc.queryForObject("SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() "
+                    + "AND state='idle in transaction' AND query LIKE '%dispatch_outbox%'", Integer.class) > 0);
+                Thread.sleep(2500); // Observe beyond callTimeout, after the client enters unlimited reconnect.
+                try (var competing = jdbc.getDataSource().getConnection(); var statement = competing.createStatement()) {
+                    competing.setAutoCommit(false);
+                    statement.execute("SET LOCAL lock_timeout='500ms'");
+                    assertThatThrownBy(() -> statement.executeQuery("SELECT id FROM dispatch_message_lock WHERE id=1 FOR UPDATE"))
+                        .isInstanceOf(java.sql.SQLException.class).hasMessageContaining("lock timeout");
+                    competing.rollback();
+                }
+                assertThat(publication.isDone()).as("relay still waiting for unavailable broker").isFalse();
+                long observed = Duration.ofNanos(System.nanoTime() - started).toMillis();
+                System.out.println("C018 HA broker unavailable: coordination lock held >= " + observed
+                    + "ms; competing transaction timed out at 500ms; reconnectAttempts=-1");
+                docker.unpauseContainerCmd(BROKER.getContainerId()).exec(); paused = false;
+                try { publication.get(20, TimeUnit.SECONDS); }
+                catch (ExecutionException uncertain) {
+                    assertThat(uncertain.getCause()).isInstanceOf(RuntimeException.class);
+                    assertThat(jdbc.queryForObject("SELECT count(*) FROM dispatch_outbox WHERE sent_at IS NULL", Integer.class)).isOne();
+                }
+            } finally {
+                if (paused) docker.unpauseContainerCmd(BROKER.getContainerId()).exec();
+                cached.destroy(); executor.shutdownNow();
+                assertThat(executor.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+            }
+        }
+        // A fresh transaction can take the lock and recover an uncertain publication with its stable IDs.
+        relay.relayNext();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispatch_outbox WHERE sent_at IS NULL", Integer.class)).isZero();
+    }
     @Test void rejectsInvalidPayloadsAndUnavailableFleetThroughRollbackAndDlq() throws Exception {
         for(int kind=0;kind<5;kind++) {
             var attempts=new CopyOnWriteArrayList<Integer>();
