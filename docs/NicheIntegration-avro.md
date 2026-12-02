@@ -1,6 +1,6 @@
 # Niche integration — Apache Avro (owner: Chbel)
 
-Status: **week 1 (days 3–7)**. Avro is the single contract language of DoseRunner, for async messages on
+Status: **week 1 done, integrations I2 and I3 proven** (see §6 and §9). Avro is the single contract language of DoseRunner, for async messages on
 Artemis and for sync gRPC calls between order-service and dispatch-service.
 
 ## 1. Why Avro (the problem it solves)
@@ -53,7 +53,7 @@ jmsTemplate.send(Addresses.EVENTS, session -> {
 });
 ```
 
-Consuming (what dispatch-service will do for I3):
+Consuming (what dispatch-service's `OrderValidatedListener` does for I3):
 
 ```java
 @JmsListener(destination = "doserunner.events::dispatch-service", selector = "eventType = 'OrderValidated'")
@@ -136,20 +136,37 @@ turns a breaking schema PR red.
 | Testcontainers | `OrderPlacementIT` (Postgres + Artemis) | stock and order committed together; 409 with no change when stock is short; **rollback of the reservation** when the insert fails; 8 concurrent orders on 5 units → exactly 5 placed |
 | Testcontainers | `FormularyCacheIT` | the second call issues **zero SQL statements** (Hibernate statistics); an update evicts both the item and the list |
 | Testcontainers | `OrderEventPublishingIT` | a real topic subscriber on Artemis receives `OrderPlaced` then `OrderValidated`, decodes them, and finds the request's `traceId` in the headers |
+| Testcontainers (I3) | `OrderToDispatchContractIT` | on the broker booted with the real `deploy/artemis/broker.xml`, the `doserunner.events::dispatch-service` queue receives **exactly one** `OrderValidated` and no `OrderPlaced` (the queue filter works); `eventType`, `traceId`, `orderId` properties set; the body has the OrderValidated fingerprint and decodes to the same orderId; canonical UUIDs, `pharmacistId` = JWT `sub`, destination grid point present |
+| Testcontainers (I2) | `OrderSecurityIT` | no token → 401, wrong role → 403, both as `ApiError` JSON with the traceId; NURSE on `POST /orders` → 201; PHARMACIST only on `/pharmacy/**` and formulary edits; a spoofed `X-User-Id` never overrides the token `sub` |
+| Testcontainers (I2) | `OrderRateLimitIT` | over its bucket a caller gets 429 + `Retry-After` + `ApiError` with traceId; buckets are per token subject; `/actuator/health` is never limited |
 | Testcontainers | `UiPagesIT` | Thymeleaf pages render; nurse → pharmacist flow through the forms |
 | Architecture | `PyramidArchitectureTest` (ArchUnit) | pres → facade → bo → dao, only facade uses `messaging`, bo has no Web/JPA/JMS, `@Transactional` only in facade |
 
-Run them with `./mvnw -pl order-service -am verify` (Docker must be running).
+Every Testcontainers test boots Artemis with the real `deploy/artemis/broker.xml` (path passed by Maven as the
+`broker.configuration` system property), so the tests use the same addresses, queue filters, DLQ and redelivery
+settings as compose and Kubernetes.
+
+Run them with `./mvnw -B -pl contracts,order-service -am verify` (Docker must be running).
 
 ## 7. How to try it
 
 ```bash
-docker compose -f deploy/compose/docker-compose.yml up --build -d postgres artemis order-service
-curl -s -X POST localhost:8082/orders -H 'Content-Type: application/json' -H 'X-User-Id: u-nurse-1' \
+sh deploy/compose/gen-jwt-key.sh
+docker compose -f deploy/compose/docker-compose.yml up -d --build --wait
+
+login() { curl -s -X POST localhost:8081/auth/login -H 'Content-Type: application/json' \
+          -d "{\"username\":\"$1\",\"password\":\"DoseRunner-2026\"}" | sed -E 's/.*"accessToken":"([^"]+)".*/\1/'; }
+NURSE=$(login nurse); PHARMA=$(login pharmacist)
+
+curl -s -X POST localhost:8082/orders -H "Authorization: Bearer $NURSE" -H 'Content-Type: application/json' \
+     -H 'x-request-id: try-1' \
      -d '{"patientRef":"P-0042","drugCode":"MORPH-10","qty":2,"ward":"CARDIO-2","room":"214"}'
-curl -s localhost:8082/pharmacy/queue
-curl -s -X POST localhost:8082/pharmacy/orders/<id>/validate -H 'X-User-Id: u-pharma-1'
+curl -s localhost:8082/pharmacy/queue -H "Authorization: Bearer $PHARMA"
+curl -s -X POST localhost:8082/pharmacy/orders/<id>/validate -H "Authorization: Bearer $PHARMA" -H 'x-request-id: try-1'
+docker compose -f deploy/compose/docker-compose.yml logs dispatch-service | grep try-1
 ```
+
+Without a token the REST API answers 401, and with the wrong role 403, both as `ApiError` JSON.
 
 UI: http://localhost:8082/ui/orders/new and http://localhost:8082/ui/pharmacy/queue. In the Artemis console
 (http://localhost:8161), the address `doserunner.events` shows the messages, with `eventType`/`traceId` as properties.
@@ -160,5 +177,22 @@ UI: http://localhost:8082/ui/orders/new and http://localhost:8082/ui/pharmacy/qu
   fallback (blueprint §12) is not needed. To be confirmed in `docs/retro-w1.md`.
 - **No schema registry**: the fingerprint plus a local `SchemaStore` is enough for the v1/v2 demo, and it means
   one less moving part in the cluster.
-- **Who is the user before I2**: `CurrentActor` uses the JWT principal first, then the `X-User-Id` dev header
-  (`doserunner.order.actor.user-header-enabled`), then a demo id per role. It is replaced by the JWT subject at I2.
+- **Who is the user (I2)**: on the REST API the actor is always the JWT `sub`. `CurrentActor` only falls back to
+  the `X-User-Id` dev header and then a demo id on the public `/ui/**` pages, which have no login yet (team
+  decision pending with identity-service).
+- **Security is shared, not copied**: order-service has no security class of its own. It uses `commons/sec`
+  (roles claim → `ROLE_*`, `ApiError` 401/403 with traceId, per-user `RateLimitFilter`).
+
+## 9. Integrations I2 and I3 (results)
+
+| Step | Proof in the tests | Proof on the running stack (docker-compose) |
+|---|---|---|
+| **I2**: identity's JWT accepted by order-service | `OrderSecurityIT`, `OrderRateLimitIT` | Login as `nurse` → `POST /orders` 201; no token → 401; nurse on `/pharmacy/orders/{id}/validate` → 403; pharmacist → 200 `VALIDATED` |
+| **I3**: Avro `OrderValidated` from order consumed by dispatch | `OrderToDispatchContractIT` (real `broker.xml`) | `deploy/compose/week1-gate.sh`: dispatch logs `Received OrderValidated … for order …` with the request's traceId, the robot accepts the mission and moves |
+
+Week 1 gate run on compose: **PASSED** (login → order → validation → Avro event on Artemis → dispatch →
+robot-sim moves, one traceId in the logs of identity, order, dispatch and robot-sim).
+
+Known issue in the gate script (owner: deploy): `week1-gate.sh` builds `docker compose -f $HERE/...` without
+quotes, so on a clone whose path contains a space every `logs` check reports FAIL even when the flow works.
+Quoting the compose file path fixes it.
