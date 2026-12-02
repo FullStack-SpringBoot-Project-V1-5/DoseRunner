@@ -129,7 +129,23 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <broker.configuration>${maven.multiModuleProjectDirectory}/deploy/artemis/broker.xml</broker.configuration>
+                        <broker.startup>${maven.multiModuleProjectDirectory}/deploy/artemis/start-broker.sh</broker.startup>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-failsafe-plugin</artifactId>
+                <configuration>
+                    <systemPropertyVariables>
+                        <broker.configuration>${maven.multiModuleProjectDirectory}/deploy/artemis/broker.xml</broker.configuration>
+                        <broker.startup>${maven.multiModuleProjectDirectory}/deploy/artemis/start-broker.sh</broker.startup>
+                    </systemPropertyVariables>
+                </configuration>
             </plugin>
         </plugins>
     </build>
