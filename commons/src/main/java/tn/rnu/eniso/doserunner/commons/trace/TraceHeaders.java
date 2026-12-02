@@ -4,6 +4,7 @@ package tn.rnu.eniso.doserunner.commons.trace;
 public final class TraceHeaders {
 
     public static final String TRACEPARENT = "traceparent";
+    public static final String TRACESTATE = "tracestate";
     public static final String REQUEST_ID = "x-request-id";
     /** MDC key; referenced by logback-spring.xml. */
     public static final String MDC_TRACE_ID = "traceId";

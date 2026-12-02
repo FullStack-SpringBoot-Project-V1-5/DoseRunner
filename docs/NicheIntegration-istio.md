@@ -1,7 +1,7 @@
 # Niche integration: Istio service mesh (owner: Mouheb)
 
-> Status: **week 1, preparation, done 2026-11-26.** The cluster runs Istio's Bookinfo sample, not DoseRunner yet.
-> The DoseRunner services move into the mesh in week 3.
+> Status: **week 2, done 2026-12-01.** The 5 DoseRunner services, Postgres and Artemis run in kind with sidecars,
+> strict mTLS, JWT at the gateway and zero-trust policies (§8). Week 1 (Bookinfo try-out) is kept below for the report.
 
 ## 1. Why Istio (the problem it solves)
 DoseRunner has 4 Spring services plus a robot simulator. Without a mesh, each service handles the network itself:
@@ -73,14 +73,10 @@ Measured, the mesh itself is far below the blueprint estimate of about 16 GB, so
 cluster. If memory gets tight, options are the `minimal`
 profile (no egress gateway, lower trace sampling), dropping Grafana, and one replica per service.
 
-## 6. Week 3 plan (DoseRunner in the mesh)
-1. Images: `deploy/compose/Dockerfile` per module → `kind load docker-image doserunner/<svc>:dev`.
-2. `deploy/k8s/`: Deployment + Service per service, Postgres + Artemis as plain pods (not meshed, or with
-   `PeerAuthentication` PERMISSIVE on their ports).
-3. `Gateway` + `VirtualService` with the prefix routes from the README REST table.
-4. `RequestAuthentication` (issuer `doserunner-identity`, `jwksUri` = identity's `/.well-known/jwks.json`)
-   + `AuthorizationPolicy` requiring a JWT on everything except `/auth/login`, `/.well-known/**` and the UI pages.
-5. `AuthorizationPolicy` for gRPC: only the `order-service` service account may call `FleetService`.
+## 6. Plan (items 1–5 done in week 2, see §8)
+1. ~~Images → `kind load`~~ · 2. ~~`deploy/k8s/`~~ (Postgres and Artemis ended up **meshed**, not PERMISSIVE: see §8)
+· 3. ~~Gateway + VirtualService~~ · 4. ~~RequestAuthentication + JWT policy~~ (UI pages are not routed by the gateway)
+· 5. ~~gRPC policy, order-service only~~
 6. Envoy local rate limit on the gateway (`EnvoyFilter`), compared with `RateLimitFilter`.
 7. Canary: `dispatch-service` v1/v2 with a 90/10 `VirtualService` split, watched in Kiali.
 
@@ -91,6 +87,67 @@ profile (no egress gateway, lower trace sampling), dropping Grafana, and one rep
   Ambient (ztunnel) uses less RAM. It's the fallback if memory is tight.
 - **JWT is checked twice on purpose:** at the gateway (Istio) and in the app (`commons/sec`). The app check keeps
   the compose stack and the tests secure without a mesh.
-- Postgres/Artemis speak their own TCP protocols. Envoy passes them through, but strict mTLS breaks clients without
-  a sidecar, so they get a PERMISSIVE exception.
+- Postgres/Artemis speak their own TCP protocols. Envoy passes them through as TCP (Service ports named
+  `tcp-*` + `appProtocol: tcp`, so Envoy does not try to sniff a server-first protocol). Both have sidecars, so strict
+  mTLS and per-service-account policies apply to them too.
 - `istioctl analyze` before every demo: it catches a `VirtualService` pointing at a missing host or subset.
+
+## 8. Week 2: DoseRunner in the mesh
+### What was built
+| File | Purpose |
+|---|---|
+| `deploy/k8s/` | namespace (injection on), ConfigMap/Secret, Postgres + Artemis StatefulSets with PVCs, per service: **ServiceAccount** + Service + Deployment with probes on `/actuator/health/liveness\|readiness` (table in `deploy/k8s/README.md`) |
+| `deploy/istio/doserunner/istio-install.yaml` | demo profile + an **OpenTelemetry tracing provider** (Jaeger OTLP 4317) + Envoy access logs |
+| `deploy/istio/doserunner/telemetry.yaml` | mesh-wide tracing through that provider, 100 % sampling (demo) |
+| `deploy/istio/doserunner/peer-authentication.yaml` | STRICT on the namespace; identity port 8081 PERMISSIVE (see "JWKS and istiod") |
+| `deploy/istio/doserunner/gateway.yaml` | `Gateway` + `VirtualService`: `/auth`, `/admin`, `/.well-known` → identity · `/orders`, `/pharmacy`, `/formulary` → order · `/fleet` → dispatch · `/custody` → custody |
+| `deploy/istio/doserunner/request-authentication.yaml` | JWT at the gateway: issuer `doserunner-identity`, identity's JWKS. No token → 403, bad token → 401, `/admin/**` needs the `ADMIN` role claim |
+| `deploy/istio/doserunner/authorization-policies.yaml` | `allow-nothing` + explicit ALLOWs by SPIFFE identity (gateway → 4 APIs, order → dispatch gRPC, 5 SAs → Artemis, 4 SAs → Postgres) |
+| `deploy/istio/up.sh` | one command: cluster, Istio, addons, images, ConfigMaps/Secret from repo files, manifests, policies |
+| `deploy/istio/verify.sh` | 27 checks, exit code 0 = all pass (below) |
+| `commons/.../trace/TraceContext` + `TraceHeaders{Rest,GrpcClient,GrpcServer}Interceptor` | the app forwards `traceparent` / `tracestate` / `x-request-id` on its outgoing HTTP and gRPC calls, so Envoy's spans join into one trace |
+
+### Results (2026-12-01, `sh deploy/istio/verify.sh` → all 27 PASS)
+| Check | Result |
+|---|---|
+| 7 pods (5 services, Postgres, Artemis) | `2/2` each |
+| Gateway, no token / forged token / NURSE token | 403 / 401 / 200 |
+| Gateway, `/admin/users` with NURSE / ADMIN token | 403 (at the edge) / 200 |
+| Pod with a sidecar but an unknown SA → each service, dispatch gRPC 9090 | 403 `RBAC: access denied` |
+| Same pod → Postgres 5432, Artemis 61616 | connection closed, `rbac_access_denied_matched_policy[none]` in the receiver's sidecar log |
+| Pod **without** sidecar → order-service | connection reset (curl 56): strict mTLS |
+| order-service → dispatch 9090 / identity JWKS / identity `/auth/me` | allowed (503, no gRPC server yet) / 200 / 403 |
+| robot-sim → Artemis | open |
+
+Week 1 flow inside the mesh: nurse login and `POST /orders` **through the gateway**, validation, then `OrderValidated` on
+Artemis → dispatch → robot-sim `MissionCommand accepted`. The trace id was created by Envoy at the gateway
+(`traceparent`), and it is the `traceId` in the JSON logs of order, dispatch and robot-sim **and** the trace id in Jaeger.
+RAM: the kind node used **5.9 GB** with DoseRunner + the Bookinfo try-out + all addons.
+
+### Decisions and pitfalls (week 2)
+- **Postgres and Artemis are meshed**, not PERMISSIVE exceptions: that's what lets an `AuthorizationPolicy` say "only these
+  service accounts open 61616 / 5432". Istio sees TCP there, not Artemis addresses: "only dispatch / robot-sim /
+  ros-bridge on `robot.*`" has to be Artemis `security-settings` (per-user roles), on top of the mesh rule. To discuss with Gueddes.
+- **TCP RBAC is checked on the first byte from the client.** Postgres is server-first, so a client that connects and waits
+  looks "open" even when denied. `verify.sh` sends bytes and also checks the access log.
+- **JWKS and istiod:** istiod (outside the mesh) fetches the JWKS in plain text. Strict mTLS on identity would block it,
+  so port 8081 is PERMISSIVE, and identity's AuthorizationPolicy lets a caller without a mesh identity reach only
+  `GET /.well-known/jwks.json` (public anyway). Checked: plain text → `/auth/me` = 403.
+- **Order matters for RequestAuthentication:** if it is applied before identity answers, istiod keeps a placeholder key and
+  every token gets 401 "Jwt verification fails" until its 20-min refresh. `up.sh` re-creates it after the rollout
+  (also needed after `gen-jwt-key.sh --force`).
+- `AuthorizationPolicy.selector` takes `matchLabels` only (no `matchExpressions`). The gateway rule is namespace-wide,
+  scoped by port 8081–8084 instead.
+- Istio 1.32 on k8s 1.37 uses **native sidecars** (istio-proxy is an init container with `restartPolicy: Always`), so the
+  proxy is ready before the app starts. `holdApplicationUntilProxyStarts` is kept for older clusters.
+- **Why not Micrometer Tracing / the OTel starter (yet):** it writes its own `traceId` into the MDC and would replace the
+  one `CorrelationIdFilter` puts there. Without a mesh (compose, week 1 gate) those two ids differ and the gate's
+  grep on `x-request-id` breaks. Header forwarding is what Istio asks of an app, and the Envoy spans are enough
+  for the Kiali/Jaeger demo. In-app spans can come later, if `CorrelationIdFilter` then reads the id from the current span.
+- For Chbel / Gueddes (I4): add `new TraceHeadersGrpcClientInterceptor()` to the FleetService stub, and wrap the server with
+  `ServerInterceptors.intercept(service, new TraceHeadersGrpcServerInterceptor())`. Then the gRPC hop shows in Jaeger and
+  in dispatch's logs with the same traceId.
+
+### Left for week 3
+UI pages through the gateway (needs the team's UI-login decision), Envoy local rate limit, the dispatch v1/v2 canary,
+retries/timeouts/outlier detection, Grafana dashboards, and CI jobs that build the images and run `verify.sh` on kind.

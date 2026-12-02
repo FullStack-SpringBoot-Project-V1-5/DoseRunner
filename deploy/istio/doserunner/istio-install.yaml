@@ -1,0 +1,15 @@
+# istioctl install -f deploy/istio/doserunner/istio-install.yaml -y
+# Demo profile (istiod + ingress/egress gateways) plus an OpenTelemetry tracing provider: Envoy creates and
+# propagates W3C `traceparent` headers (not B3), the same header commons' CorrelationIdFilter and Micrometer read,
+# so the traceId in Jaeger is the traceId in our JSON logs.
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+spec:
+  profile: demo
+  meshConfig:
+    accessLogFile: /dev/stdout               # Envoy access logs: see RBAC denials (`rbac_access_denied_matched_policy`)
+    extensionProviders:
+      - name: otel-tracing
+        opentelemetry:
+          service: jaeger-collector.istio-system.svc.cluster.local
+          port: 4317                         # OTLP/gRPC on the Jaeger addon

@@ -1,0 +1,7 @@
+# Every DoseRunner pod gets an Envoy sidecar (istiod's mutating webhook reads this label).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: doserunner
+  labels:
+    istio-injection: enabled

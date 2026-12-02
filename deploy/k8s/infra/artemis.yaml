@@ -1,0 +1,70 @@
+# Artemis 2.44.0 with the repo's broker.xml (ConfigMap artemis-config, created by deploy/istio/up.sh from
+# deploy/artemis/). Port 61616 is opened only to the service accounts that use the broker
+# (deploy/istio/doserunner/authorization-policies.yaml). The web console (8161) is reachable with port-forward only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: artemis
+  namespace: doserunner
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: artemis
+  namespace: doserunner
+  labels: { app: artemis }
+spec:
+  selector: { app: artemis }
+  ports:
+    - { name: tcp-core, port: 61616, appProtocol: tcp }      # CORE/JMS (+ AMQP, OpenWire... on the same acceptor)
+    - { name: http-console, port: 8161, appProtocol: http }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: artemis
+  namespace: doserunner
+spec:
+  serviceName: artemis
+  replicas: 1
+  selector:
+    matchLabels: { app: artemis }
+  template:
+    metadata:
+      labels: { app: artemis, version: "2.44.0" }
+    spec:
+      serviceAccountName: artemis
+      containers:
+        - name: artemis
+          image: apache/activemq-artemis:2.44.0
+          command: ["/bin/bash", "/opt/doserunner/start-broker.sh"]
+          args: ["run"]
+          env:
+            - { name: ARTEMIS_USER, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_USER } } }
+            - { name: ARTEMIS_PASSWORD, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_PASSWORD } } }
+            - { name: ANONYMOUS_LOGIN, value: "false" }
+          ports:
+            - { containerPort: 61616, name: tcp-core }
+            - { containerPort: 8161, name: http-console }
+          readinessProbe:
+            tcpSocket: { port: 61616 }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: 61616 }
+            initialDelaySeconds: 60
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/artemis-instance/data }
+            - { name: config, mountPath: /var/lib/artemis-instance/etc-override/broker.xml, subPath: broker.xml, readOnly: true }
+            - { name: config, mountPath: /opt/doserunner/start-broker.sh, subPath: start-broker.sh, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: artemis-config }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 1Gi } }

@@ -1,0 +1,33 @@
+# Settings shared by the 5 Spring Boot services (the k8s twin of x-service-env in docker-compose.yml).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: doserunner-common
+  namespace: doserunner
+data:
+  SPRING_PROFILES_ACTIVE: prod                        # JSON logs (commons/logback-spring.xml)
+  SPRING_ARTEMIS_MODE: native
+  SPRING_ARTEMIS_BROKER_URL: tcp://artemis:61616
+  DOSERUNNER_SECURITY_JWKSURI: http://identity-service:8081/.well-known/jwks.json
+  # Tracing: the app continues the W3C traceparent that Envoy creates and sends its own spans to Jaeger (OTLP/HTTP).
+  MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://jaeger-collector.istio-system:4318/v1/traces
+  DISPATCH_PHARMACY_X: "0"
+  DISPATCH_PHARMACY_Y: "0"
+---
+# DEV DEFAULTS, the same as docker-compose.yml. Real passwords would come from a sealed/external secret.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: doserunner-db
+  namespace: doserunner
+type: Opaque
+stringData:
+  POSTGRES_USER: postgres
+  POSTGRES_PASSWORD: postgres
+  IDENTITY_DB_PASSWORD: identity
+  ORDERS_DB_PASSWORD: orders
+  FLEET_DB_PASSWORD: fleet
+  CUSTODY_DB_PASSWORD: custody
+  ARTEMIS_USER: artemis
+  ARTEMIS_PASSWORD: artemis
