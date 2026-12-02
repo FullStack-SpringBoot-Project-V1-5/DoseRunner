@@ -57,7 +57,6 @@
                         </goals>
                         <configuration>
                             <sourceDirectory>${project.basedir}/src/main/avro</sourceDirectory>
-                            <!-- common/ first so events/ and robot/ can reference OrderRef, RobotRef, Location -->
                             <imports>
                                 <import>${project.basedir}/src/main/avro/common</import>
                             </imports>

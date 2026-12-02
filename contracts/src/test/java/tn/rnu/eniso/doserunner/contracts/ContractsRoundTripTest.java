@@ -32,10 +32,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * Every contract must survive Avro single-object encoding (the wire format on Artemis), and the encoded
- * bytes must start with the marker + the writer schema's CRC-64-AVRO fingerprint.
- */
 class ContractsRoundTripTest {
 
     @org.junit.jupiter.api.BeforeAll
@@ -43,7 +39,6 @@ class ContractsRoundTripTest {
         AvroTrust.install();
     }
 
-    // timestamp-millis drops sub-millisecond precision: truncate so equals() holds after decoding
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     private static final Location WARD = Location.newBuilder()
             .setWard("CARDIO-2").setRoom("214").setPoint(new GridPoint(12, 3)).build();
@@ -101,7 +96,6 @@ class ContractsRoundTripTest {
     @Test
     void decoderRejectsBytesWrittenWithAnotherSchema() throws Exception {
         ByteBuffer telemetry = ((RobotTelemetry) samples().get(8)).toByteBuffer();
-        // An OrderValidated decoder has no idea what that fingerprint is: it must fail loudly, never misread.
         assertThatThrownBy(() -> OrderValidated.fromByteBuffer(telemetry)).isInstanceOf(MissingSchemaException.class);
     }
 
