@@ -30,6 +30,15 @@
                 <dt>Pharmacist</dt>
                 <dd th:text="${order.pharmacistId}">u-pharma</dd>
             </th:block>
+            <dt>Delivery</dt>
+            <dd>
+                <span th:text="${eta.message}">ETA unknown, order queued</span>
+                <span th:if="${eta.etaSeconds != null}" th:text="'(about ' + ${eta.etaSeconds} + ' s)'">(about 42 s)</span>
+            </dd>
+            <th:block th:if="${order.manualDeliveryReason}">
+                <dt>Manual delivery</dt>
+                <dd th:text="${order.manualDeliveryReason}">DISPATCH_TIMEOUT</dd>
+            </th:block>
             <th:block th:if="${order.rejectReason}">
                 <dt>Reject reason</dt>
                 <dd th:text="${order.rejectReason}">reason</dd>

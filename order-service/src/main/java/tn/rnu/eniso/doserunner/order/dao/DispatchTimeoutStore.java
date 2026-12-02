@@ -36,6 +36,11 @@ public class DispatchTimeoutStore {
                 row.getString("trace_id"), row.getBytes("payload"))).stream().findFirst();
     }
 
+    public Optional<Instant> deadlineOf(UUID orderId) {
+        return jdbc.query("SELECT deadline FROM dispatch_timeout_outbox WHERE order_id = ?",
+                (row, index) -> row.getTimestamp("deadline").toInstant(), orderId).stream().findFirst();
+    }
+
     public void markSent(UUID orderId) {
         jdbc.update("UPDATE dispatch_timeout_outbox SET sent_at = CURRENT_TIMESTAMP WHERE order_id = ?", orderId);
     }

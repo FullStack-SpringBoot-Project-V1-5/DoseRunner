@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tn.rnu.eniso.doserunner.order.facade.OrderFacade;
 import tn.rnu.eniso.doserunner.order.facade.OrderView;
+import tn.rnu.eniso.doserunner.order.facade.SagaFacade;
 import tn.rnu.eniso.doserunner.order.facade.StockFacade;
 import tn.rnu.eniso.doserunner.order.facade.StockView;
 
@@ -23,11 +24,14 @@ import java.util.UUID;
 public class PharmacyController {
 
     private final OrderFacade orderFacade;
+    private final SagaFacade sagaFacade;
     private final StockFacade stockFacade;
     private final CurrentActor currentActor;
 
-    public PharmacyController(OrderFacade orderFacade, StockFacade stockFacade, CurrentActor currentActor) {
+    public PharmacyController(OrderFacade orderFacade, SagaFacade sagaFacade, StockFacade stockFacade,
+                              CurrentActor currentActor) {
         this.orderFacade = orderFacade;
+        this.sagaFacade = sagaFacade;
         this.stockFacade = stockFacade;
         this.currentActor = currentActor;
     }
@@ -46,6 +50,12 @@ public class PharmacyController {
     public OrderView reject(@PathVariable UUID id, @Valid @RequestBody RejectOrderRequest body,
                             HttpServletRequest request) {
         return orderFacade.reject(id, currentActor.pharmacistId(request), body.reason());
+    }
+
+    @PostMapping("/orders/{id}/pickup")
+    public OrderView pickup(@PathVariable UUID id, @Valid @RequestBody HandoverRequest body,
+                            HttpServletRequest request) {
+        return sagaFacade.confirmPickup(id, body.robotId(), currentActor.pharmacistId(request));
     }
 
     @GetMapping("/stock")

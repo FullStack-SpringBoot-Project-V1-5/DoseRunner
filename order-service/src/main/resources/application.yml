@@ -27,7 +27,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,circuitbreakers
   endpoint:
     health:
       probes:
@@ -42,6 +42,13 @@ doserunner:
     formulary-cache:
       maximum-size: 500
       time-to-live: 10m
+    fleet:
+      host: ${DOSERUNNER_ORDER_FLEET_HOST:localhost}
+      port: ${DOSERUNNER_ORDER_FLEET_PORT:9090}
+      deadline: 1s
+      max-attempts: 2
+    saga:
+      listener-enabled: true
   security:
     jwks-uri: http://localhost:8081/.well-known/jwks.json
     public-paths:

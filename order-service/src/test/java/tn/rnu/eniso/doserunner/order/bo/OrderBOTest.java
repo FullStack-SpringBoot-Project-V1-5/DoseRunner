@@ -98,7 +98,7 @@ class OrderBOTest {
 
         orderBO.reject(order, "u-pharma", " wrong dose ", T1);
 
-        assertThat(order.getStatus()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(order.getRejectReason()).isEqualTo("wrong dose");
     }
 
@@ -119,7 +119,7 @@ class OrderBOTest {
     }
 
     @ParameterizedTest
-    @EnumSource(value = OrderStatus.class, names = {"COMPLETED", "REJECTED"})
+    @EnumSource(value = OrderStatus.class, names = {"DELIVERED", "CANCELLED"})
     void terminalStatusesAllowNoTransition(OrderStatus status) {
         assertThat(status.isTerminal()).isTrue();
         assertThat(status.allowedNext()).isEmpty();
@@ -130,9 +130,9 @@ class OrderBOTest {
         assertThat(OrderStatus.PLACED.canMoveTo(OrderStatus.VALIDATED)).isTrue();
         assertThat(OrderStatus.VALIDATED.canMoveTo(OrderStatus.ASSIGNED)).isTrue();
         assertThat(OrderStatus.ASSIGNED.canMoveTo(OrderStatus.PICKED_UP)).isTrue();
-        assertThat(OrderStatus.PICKED_UP.canMoveTo(OrderStatus.COMPLETED)).isTrue();
-        assertThat(OrderStatus.PLACED.canMoveTo(OrderStatus.COMPLETED)).isFalse();
-        assertThat(OrderStatus.VALIDATED.canMoveTo(OrderStatus.REJECTED)).isFalse();
+        assertThat(OrderStatus.PICKED_UP.canMoveTo(OrderStatus.DELIVERED)).isTrue();
+        assertThat(OrderStatus.PLACED.canMoveTo(OrderStatus.DELIVERED)).isFalse();
+        assertThat(OrderStatus.VALIDATED.canMoveTo(OrderStatus.CANCELLED)).isFalse();
     }
 
     private MedicationOrderEntity placed() {

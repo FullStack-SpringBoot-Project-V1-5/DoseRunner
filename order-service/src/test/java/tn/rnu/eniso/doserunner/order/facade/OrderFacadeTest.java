@@ -164,7 +164,7 @@ class OrderFacadeTest {
 
         OrderView view = facade.reject(order.getId(), "u-pharma", "duplicate");
 
-        assertThat(view.status()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(view.status()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(view.rejectReason()).isEqualTo("duplicate");
         assertThat(stock.getAvailable()).isEqualTo(10);
         assertThat(stock.getReserved()).isZero();

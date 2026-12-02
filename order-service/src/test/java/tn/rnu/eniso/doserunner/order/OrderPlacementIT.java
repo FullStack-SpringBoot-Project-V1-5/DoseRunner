@@ -147,7 +147,7 @@ class OrderPlacementIT extends ContainersSupport {
         mvc.perform(post("/pharmacy/orders/{id}/reject", order.id()).with(pharmacist()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"duplicate prescription\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("REJECTED"))
+                .andExpect(jsonPath("$.status").value("CANCELLED"))
                 .andExpect(jsonPath("$.rejectReason").value("duplicate prescription"));
 
         assertThat(stock.available(drug)).isEqualTo(6);

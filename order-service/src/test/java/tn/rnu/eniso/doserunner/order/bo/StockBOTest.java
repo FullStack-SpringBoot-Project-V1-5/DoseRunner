@@ -71,4 +71,22 @@ class StockBOTest {
         assertThatThrownBy(() -> stockBO.release(stock, 2)).isInstanceOf(IllegalStateException.class);
         assertThat(stock.getReserved()).isEqualTo(1);
     }
+
+    @Test
+    void consumeHandsTheReservedUnitsOverWithoutReturningThemToAvailable() {
+        StockItemEntity stock = new StockItemEntity("MORPH-10", 6, 4);
+
+        stockBO.consume(stock, 3);
+
+        assertThat(stock.getAvailable()).isEqualTo(6);
+        assertThat(stock.getReserved()).isEqualTo(1);
+    }
+
+    @Test
+    void consumeRefusesMoreThanWasReserved() {
+        StockItemEntity stock = new StockItemEntity("MORPH-10", 6, 1);
+
+        assertThatThrownBy(() -> stockBO.consume(stock, 2)).isInstanceOf(IllegalStateException.class);
+        assertThat(stock.getReserved()).isEqualTo(1);
+    }
 }
