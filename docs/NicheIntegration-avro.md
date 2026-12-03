@@ -254,3 +254,39 @@ same as the blueprint asks.
   `DISPATCH_GRPC_ADDRESS=0.0.0.0` and order-service `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service`. Owner: deploy.
 - A robot assigned after the dispatch timeout still moves while the order stays `MANUAL_DELIVERY`. Dispatch should
   cancel that mission when it sees the timeout. Owner: Gueddes.
+
+### 10.5 Initial-dispatch arbitration (`DispatchDecision`, agreed with dispatch on PR #17)
+order-service is the authority on who wins between the first robot assignment and the dispatch timeout. Dispatch
+publishes `RobotAssigned` only, and sends `MissionCommand` only after a matching `ACCEPTED` decision.
+
+New event `contracts/src/main/avro/events/DispatchDecision.avsc` (producer order-service, on `doserunner.events`,
+fingerprint `c8299b441b70ea97`, pinned by `DispatchDecisionContractTest`): `eventId`, `occurredAt`, `orderId`,
+`causationEventId`, `outcome` (`UNKNOWN` default / `ACCEPTED` / `TIMED_OUT` / `REJECTED`), nullable `missionId`,
+`robotId`, `reason`.
+
+Rule: **the first eligible order-service transaction that commits wins**. The order row is locked
+(`findForUpdate`, then inbox, then stock), and state, stock, inbox, winner (`dispatch_race`) and the decision
+(`dispatch_decision_outbox`) commit together (`V5__dispatch_arbitration.sql`).
+
+| Situation | Result |
+|---|---|
+| `RobotAssigned` on a `VALIDATED` order, no winner | `ASSIGNED`, winner ACCEPTED, `ACCEPTED` reply |
+| Scheduled timeout on a `VALIDATED` order, no winner | `MANUAL_DELIVERY`, stock released once, winner TIMED_OUT, `TIMED_OUT` reply (mission/robot null) |
+| Assignment after the timeout won | state and stock kept, `REJECTED` / `DISPATCH_TIMEOUT` for that candidate |
+| Timeout after the acceptance won | no-op, no reply |
+| Another candidate after the acceptance | `REJECTED` / `OTHER_ASSIGNMENT_ACCEPTED` |
+| The accepted candidate again (same mission and robot) | the original `ACCEPTED` is published again, also after pickup |
+| Assignment before validation | retried by redelivery |
+| Same `eventId` with another payload | refused (DLQ), nothing changes |
+| A timeout that is not the scheduled one (other id or deadline) | refused (DLQ) |
+
+Replies are published by `DispatchDecisionRelay` from the outbox with the broker duplicate id
+`order:dispatch-decision:<eventId>`; the JMS send commits before the row is marked sent, so a lost marker resends the
+same bytes and the broker drops the copy. Tests: `DispatchArbitrationBOTest` (10), `DispatchArbitrationIT` (8:
+acceptance first, timeout first, other candidate and replay after pickup, duplicates and tampered payload, forged
+timeout, rollback of everything on a failed write, broker failure and lost sent marker, assignment and timeout racing
+on **two application instances** with exactly one winner per order).
+
+Out of scope here (C020/C021): replacement missions after an abort. After an abort before pickup the order goes back to
+`VALIDATED`, a new candidate is rejected (`OTHER_ASSIGNMENT_ACCEPTED`) and the scheduled timeout moves the order to
+manual delivery without a reply.
