@@ -2,6 +2,7 @@ package tn.rnu.eniso.doserunner.contracts;
 
 import org.apache.avro.specific.SpecificRecord;
 import tn.rnu.eniso.doserunner.contracts.events.DeliveryConfirmed;
+import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
 import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.OrderPlaced;
@@ -27,7 +28,8 @@ public final class ContractCatalog {
             PickupConfirmed.class,
             DeliveryConfirmed.class,
             DispatchTimedOut.class,
-            MissionAborted.class);
+            MissionAborted.class,
+            DispatchDecision.class);
 
     public static final List<Class<? extends SpecificRecord>> ROBOT = List.of(
             MissionCommand.class,

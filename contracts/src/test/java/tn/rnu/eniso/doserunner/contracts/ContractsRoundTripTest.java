@@ -11,6 +11,8 @@ import tn.rnu.eniso.doserunner.contracts.common.OrderRef;
 import tn.rnu.eniso.doserunner.contracts.common.RobotRef;
 import tn.rnu.eniso.doserunner.contracts.events.AbortReason;
 import tn.rnu.eniso.doserunner.contracts.events.DeliveryConfirmed;
+import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
+import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
 import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.OrderPlaced;
@@ -62,6 +64,9 @@ class ContractsRoundTripTest {
                 DispatchTimedOut.newBuilder().setEventId("e6").setOccurredAt(NOW).setOrderId("o1").build(),
                 MissionAborted.newBuilder().setEventId("e7").setOccurredAt(NOW).setOrderId("o1")
                         .setRobotId("R-01").setMissionId("m1").setReason(AbortReason.LOW_BATTERY).build(),
+                DispatchDecision.newBuilder().setEventId("e8").setOccurredAt(NOW).setOrderId("o1")
+                        .setCausationEventId("e6").setOutcome(DispatchDecisionOutcome.TIMED_OUT)
+                        .setMissionId(null).setRobotId(null).setReason("DISPATCH_TIMEOUT").build(),
                 MissionCommand.newBuilder().setMissionId("m1").setRobotId("R-01").setOrderId("o1").setSeq(1)
                         .setWaypoints(PATH).setCompartmentCode("C2").setIssuedAt(NOW).build(),
                 RobotTelemetry.newBuilder().setRobotId("R-01").setX(3).setY(4).setBattery(87).build(),
@@ -95,7 +100,8 @@ class ContractsRoundTripTest {
 
     @Test
     void decoderRejectsBytesWrittenWithAnotherSchema() throws Exception {
-        ByteBuffer telemetry = ((RobotTelemetry) samples().get(8)).toByteBuffer();
+        ByteBuffer telemetry = samples().stream().filter(RobotTelemetry.class::isInstance).map(RobotTelemetry.class::cast)
+                .findFirst().orElseThrow().toByteBuffer();
         assertThatThrownBy(() -> OrderValidated.fromByteBuffer(telemetry)).isInstanceOf(MissingSchemaException.class);
     }
 
