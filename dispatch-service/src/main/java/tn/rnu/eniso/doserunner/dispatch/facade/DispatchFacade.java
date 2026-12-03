@@ -57,6 +57,7 @@ public class DispatchFacade {
 
     private Optional<Mission> assign(UUID orderId, int pickupX, int pickupY, Location destination, boolean controlled) {
         var fleet = lockFleet();
+        if (holds.blocked(orderId)) throw new IllegalStateException("Initial dispatch was rejected");
         var hold = holds.find(orderId);
         if (hold.isPresent() && destination != null) checkDestination(hold.get(), destination, controlled);
         var previous = missions.findByOrderId(orderId);
@@ -100,6 +101,7 @@ public class DispatchFacade {
         UUID order = validate(request.getOrder(), request.getDestination());
         if (request.getHoldSeconds() <= 0) throw new IllegalArgumentException("holdSeconds must be positive");
         var fleet = lockFleet();
+        if (holds.blocked(order)) return reply(request, null, null, "Initial dispatch was rejected");
         var history = missions.findByOrderId(order);
         var hold = holds.find(order);
         if (hold.isPresent() && !Arrays.equals(hold.get().request(), codec.encode(request)))
@@ -126,6 +128,23 @@ public class DispatchFacade {
         holds.insert(new ReservationStore.Hold(order, robot, codec.encode(request), codec.encode(request.getDestination()),
             request.getControlled(), route.etaSeconds(), now.plusSeconds(request.getHoldSeconds()), false));
         return reply(request, robot, route.etaSeconds(), null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void releaseUnaccepted(UUID orderId, UUID missionId) {
+        var fleet = lockFleet();
+        holds.release(orderId);
+        if (missionId == null) return;
+        var mission = missions.findById(missionId).orElseThrow();
+        entityManager.refresh(mission);
+        if (!mission.getOrderId().equals(orderId) || mission.getStatus() != MissionStatus.ASSIGNED)
+            throw new IllegalStateException("Reservation no longer belongs to an unaccepted mission");
+        mission.setStatus(MissionStatus.ABORTED);
+        entityManager.flush();
+        var robot = fleet.stream().filter(r -> r.getId().equals(mission.getRobot().getId())).findFirst().orElseThrow();
+        boolean active = missions.findByStatusOrderByIdAsc(MissionStatus.ASSIGNED).stream()
+            .anyMatch(other -> other.getRobot().getId().equals(robot.getId()));
+        if (!active && robot.getStatus() == RobotStatus.BUSY) robot.setStatus(RobotStatus.IDLE);
     }
 
     private Optional<RobotCandidate> select(java.util.List<RobotCandidate> candidates, int pickupX, int pickupY) {

@@ -18,7 +18,6 @@ public class DispatchTimeoutStore {
 
     public boolean record(UUID orderId, UUID eventId, Instant validatedAt, Instant deadline,
                           String traceId, byte[] payload) {
-        // Keep the first identity, trace and bytes; a different validation lifecycle is a conflict.
         return jdbc.update("""
                 INSERT INTO dispatch_timeout_outbox (order_id, event_id, validated_at, deadline, trace_id, payload)
                 VALUES (?, ?, ?, ?, ?, ?)

@@ -20,7 +20,7 @@ public final class HaClientProbe {
                  var consumer = session.createConsumer(session.createQueue("robot.telemetry::dispatch-service.telemetry"))) {
                 connection.start();
                 var codec = AvroMessageCodec.forContracts();
-                var record = new RobotTelemetry("C018-CLIENT", 1, 0, 99);
+                var record = RobotTelemetry.newBuilder().setRobotId("C018-CLIENT").setX(1).setY(0).setBattery(99).build();
                 producer.send(new AvroJmsMessages(codec).toMessage(session, record), DeliveryMode.PERSISTENT, 4, 0);
                 session.commit();
                 var raw = (BytesMessage) consumer.receive(5000);

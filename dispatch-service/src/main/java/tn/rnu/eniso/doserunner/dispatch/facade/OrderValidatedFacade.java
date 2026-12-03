@@ -53,6 +53,11 @@ public class OrderValidatedFacade {
             if (!previous.getFirst().equals(hash)) throw new IllegalArgumentException("Conflicting eventId reuse");
             return;
         }
+        store.recordValidation(orderId, hash(codec.encode(OrderValidated.newBuilder(event).setEventId(orderId.toString()).build())));
+        if (store.outcome(orderId).filter(outcome -> !outcome.outcome().equals("ACCEPTED")).isPresent()) {
+            store.recordEvent(eventId, orderId, hash);
+            return;
+        }
         var mission = dispatch.assignValidated(orderId, event.getDestination(), event.getControlled())
                 .orElseThrow(() -> new IllegalStateException("No eligible robot; retry then DLQ"));
         if (!store.hasPublication(mission.getId())) {
@@ -70,7 +75,8 @@ public class OrderValidatedFacade {
                     .setRobotId(robotId).setSeq(sequence).setWaypoints(route.path().subList(1, route.path().size()))
                     .setCompartmentCode(compartment).setIssuedAt(now).build();
             entityManager.flush();
-            store.stage(mission.getId(), orderId, robotId, sequence, traceId, codec.encode(assigned), codec.encode(command));
+            store.stage(mission.getId(), orderId, robotId, sequence, traceId, UUID.fromString(assigned.getEventId()),
+                    codec.encode(assigned), codec.encode(command));
         }
         store.recordEvent(eventId, orderId, hash);
     }

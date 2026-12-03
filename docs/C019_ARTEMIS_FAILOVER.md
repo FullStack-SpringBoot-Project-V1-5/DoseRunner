@@ -1,5 +1,15 @@
 # C019 — Manual Artemis failover and mission continuity verification
 
+2026-12-03 acceptance-gate continuation: the standalone outbox fixture now
+publishes RobotAssigned first, proves the next relay cannot send an unaccepted
+command, and seeds an explicitly synthetic durable acceptance before the fault
+window. Command bytes/sequence/duplicate identity and retry/lock observations are
+retained. `SYNTHETIC_ACCEPTANCE_STAGED` is not a joint order-service saga proof.
+The prior manual demonstration below remains evidence for its recorded revision;
+the adapted fixture requires a new operator-run demonstration before claiming
+the new protocol has the same live failover proof. No broker lifecycle tooling,
+C018 replication policy or historical evidence is changed.
+
 ## Current scope — approved simplification, 2026-12-03
 
 The original requirement is to manually kill the primary during a mission and

@@ -1,5 +1,19 @@
 # Dispatch service
 
+## Initial dispatch acceptance gate
+
+Current Week 2 flow: reserve a robot and stage immutable assignment/command bytes;
+publish RobotAssigned; wait for order-service's durable DispatchDecision; publish
+MissionCommand only after matching ACCEPTED. Timeout/rejection suppresses an
+unaccepted command and releases only that reservation. Raw scheduled timeout
+events never authorize release. Legacy outbox rows require operator reconciliation.
+
+See [the protocol](../docs/C014_C005_ASSIGNMENT_ACCEPTANCE_PROTOCOL.md) for schema,
+transactions, migration/rollout and owner boundaries. Historical C005 paired-send
+descriptions below describe the original implementation; the approved acceptance
+gate supersedes simultaneous assignment/command publication. Stable bytes/IDs,
+independent retries and the separate DB/JMS commit boundary remain.
+
 ## Listener reliability and architecture tests — C009
 
 With Java 25, the Maven environment below and Docker access, run:

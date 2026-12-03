@@ -180,7 +180,7 @@ public class C019Probe {
                 jdbc.update("INSERT INTO robots(id,x,y,battery,status) VALUES ('C019-OUTBOX',0,0,100,'BUSY')");
                 jdbc.update("INSERT INTO missions(id,order_id,robot_id,status) VALUES (?,?,'C019-OUTBOX','ASSIGNED')", mission, order);
                 var store = new DispatchMessageStore(jdbc);
-                store.stage(mission, order, "C019-OUTBOX", 1, TRACE, CODEC.encode(assigned), bytes);
+                store.stage(mission, order, "C019-OUTBOX", 1, TRACE, event, CODEC.encode(assigned), bytes);
                 var template = new JmsTemplate(cached); template.setSessionTransacted(true);
                 context.registerBean(DispatchMessageStore.class, () -> store);
                 context.registerBean(DispatchEventPublisher.class, () -> new DispatchEventPublisher(template, CODEC, MESSAGES));
@@ -189,6 +189,22 @@ public class C019Probe {
             context.refresh();
             try (var connection = cached.createConnection(); var session = connection.createSession(true, Session.SESSION_TRANSACTED)) {
                 session.commit();
+            }
+            if (!timeout) {
+                var store = context.getBean(DispatchMessageStore.class);
+                check(context.getBean(OutboxRelay.class).relayNext(), "Assignment offer not published");
+                check(!context.getBean(OutboxRelay.class).relayNext(), "Unaccepted command escaped gate");
+                UUID decision = UUID.randomUUID();
+                new org.springframework.transaction.support.TransactionTemplate(context.getBean(PlatformTransactionManager.class))
+                    .executeWithoutResult(status -> {
+                        store.lock();
+                        store.recordOutcome(order, new DispatchMessageStore.Outcome("ACCEPTED", decision, event,
+                            mission, "C019-OUTBOX", null));
+                        store.accept(order, decision);
+                    });
+                log("SYNTHETIC_ACCEPTANCE_STAGED", "order", order.toString(), "mission", mission.toString(),
+                    "assignmentEvent", event.toString(), "decision", decision.toString(),
+                    "scope", "durable fixture acceptance; not a joint order-service saga proof");
             }
             log("OUTBOX_STAGED", "kind", schema, "order", order.toString(), "mission", mission.toString(),
                 "eventId", event.toString(), "deadline", deadline.toString(), "payloadSha256", hash(bytes));
@@ -286,7 +302,7 @@ public class C019Probe {
                 var rawCommand = receive(outboxCommand, 10); check(Arrays.equals(body(rawCommand), dispatch.bytes), "C005 command changed");
                 var rawAssigned = receive(outboxAssigned, 10); var assigned = MESSAGES.fromMessage(rawAssigned, RobotAssigned.class);
                 check(assigned.getMissionId().equals(dispatch.mission.toString()) && assigned.getEventId().equals(dispatch.event.toString())
-                    && assigned.getOrderId().equals(dispatch.order.toString()), "C005 pair identity changed");
+                    && assigned.getOrderId().equals(dispatch.order.toString()), "C005 assignment/command identity changed");
                 var rawTimeout = receive(timeoutEvent, 15); check(Arrays.equals(body(rawTimeout), timeout.bytes), "C014 event changed");
                 check(System.currentTimeMillis() >= timeout.deadline.toEpochMilli(), "C014 delivered before original deadline");
                 for (var raw : List.of(rawCommand, rawAssigned, rawTimeout)) log("OUTBOX_DELIVERED", "jmsId", raw.getJMSMessageID(),

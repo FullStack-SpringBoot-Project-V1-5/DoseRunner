@@ -5,6 +5,12 @@ records from `robot.commands` with an exact `robotId` selector and publishes fro
 `RobotTelemetry` v1 on the multicast `robot.telemetry` address. There is no ROS,
 Spring, database, movement engine, scheduler, or robot execution state in this library.
 
+Telemetry examples use Avro builders to remain source-compatible with added fields.
+The Java 11 probe also checks v1/v2 single-object decoding using the test-only v2
+fixture and explicit writer-schema registration. Production telemetry stays v1;
+these checks do not install runtime schema discovery or promote v2. See the
+[Week 2 integration decisions](../../docs/WEEK2_INTEGRATION_DECISIONS.md).
+
 C018 verifies this same Java 11 artifact/client 2.38.0 inside an isolated,
 synchronized Artemis primary/backup network. Pass the caller-owned factory this
 URL from a container on that network:
@@ -90,7 +96,7 @@ try (ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(brokerUrl
         // Persist/perform acceptance as required by the actual controller before acknowledging.
         link.acknowledge(delivery);
         // On execution/pose progress, using the retained delivery's trace/correlation metadata:
-        link.publishTelemetry(new RobotTelemetry("R-01", 1, 0, 99), delivery);
+        link.publishTelemetry(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build(), delivery);
     }
 }
 ```

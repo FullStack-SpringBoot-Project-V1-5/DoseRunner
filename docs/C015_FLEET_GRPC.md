@@ -56,8 +56,9 @@ DispatchTimedOut, and does not implement an order-state transition.
 
 - DISPATCH_GRPC_ENABLED defaults true; false disables the listener.
 - DISPATCH_GRPC_ADDRESS defaults 127.0.0.1; DISPATCH_GRPC_PORT defaults 9090.
-  Container-to-container access requires an explicitly reachable bind address and
-  coordinated port exposure. Port 0 is useful for isolated tests.
+  Compose sets DISPATCH_GRPC_ADDRESS=0.0.0.0 and configures Chbel's order client
+  with DOSERUNNER_ORDER_FLEET_HOST=dispatch-service, using internal port 9090.
+  No host port publication is required. Port 0 is useful for isolated tests.
 - Spring starts the server and fails startup on a bind error. Shutdown allows five
   seconds for calls to finish before forcing termination.
 - Invalid fields: INVALID_ARGUMENT. Conflicting requests/terminal history:
