@@ -145,7 +145,7 @@ class OrderSagaIT extends ContainersSupport {
     }
 
     @Test
-    void anAbortedMissionBeforePickupIsReassignedAndAnAbortAfterPickupNeedsManualDelivery() throws Exception {
+    void anAbortBeforePickupRequeuesWithoutAuthorizingAReplacementMission() throws Exception {
         String drug = stock.newDrug(false, 10);
         UUID orderId = validatedOrder(drug);
         publish(robotAssigned(orderId, "R-01", "M-1-" + orderId), orderId);
@@ -156,14 +156,28 @@ class OrderSagaIT extends ContainersSupport {
         assertThat(requeued.robotId()).isNull();
 
         publish(robotAssigned(orderId, "R-02", "M-2-" + orderId), orderId);
+        awaitProcessedEvents(orderId, 3);
+        assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.VALIDATED);
+        assertThat(jdbc.queryForList("SELECT outcome FROM dispatch_decision_outbox WHERE order_id = ?", String.class,
+                orderId)).containsExactlyInAnyOrder("ACCEPTED", "REJECTED");
+        assertThat(stock.reserved(drug)).isEqualTo(QTY);
+    }
+
+    @Test
+    void anAbortAfterPickupNeedsManualDeliveryAndKeepsTheStockConsumed() throws Exception {
+        String drug = stock.newDrug(false, 10);
+        UUID orderId = validatedOrder(drug);
+        publish(robotAssigned(orderId, "R-02", "M-2-" + orderId), orderId);
         awaitStatus(orderId, OrderStatus.ASSIGNED);
         publish(pickupConfirmed(orderId, "R-02"), orderId);
         awaitStatus(orderId, OrderStatus.PICKED_UP);
+
         publish(missionAborted(orderId, "R-02", "M-2-" + orderId, AbortReason.PATH_BLOCKED), orderId);
 
         OrderView manual = awaitStatus(orderId, OrderStatus.MANUAL_DELIVERY);
         assertThat(manual.manualDeliveryReason()).isEqualTo("MISSION_ABORTED_PATH_BLOCKED");
         assertThat(stock.reserved(drug)).isZero();
+        assertThat(stock.available(drug)).isEqualTo(10 - QTY);
     }
 
     @Test
@@ -255,8 +269,11 @@ class OrderSagaIT extends ContainersSupport {
                 .setDetail(null).build();
     }
 
-    private static DispatchTimedOut dispatchTimedOut(UUID orderId) {
-        return DispatchTimedOut.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(now())
-                .setOrderId(orderId.toString()).build();
+    private DispatchTimedOut dispatchTimedOut(UUID orderId) {
+        return jdbc.queryForObject("SELECT event_id, deadline FROM dispatch_timeout_outbox WHERE order_id = ?",
+                (row, index) -> DispatchTimedOut.newBuilder()
+                        .setEventId(row.getObject("event_id", UUID.class).toString())
+                        .setOccurredAt(row.getTimestamp("deadline").toInstant())
+                        .setOrderId(orderId.toString()).build(), orderId);
     }
 }

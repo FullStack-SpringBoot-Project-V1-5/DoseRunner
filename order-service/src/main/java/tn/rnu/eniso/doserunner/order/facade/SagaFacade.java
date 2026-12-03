@@ -5,10 +5,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tn.rnu.eniso.doserunner.contracts.events.DeliveryConfirmed;
-import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
 import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.PickupConfirmed;
-import tn.rnu.eniso.doserunner.contracts.events.RobotAssigned;
 import tn.rnu.eniso.doserunner.order.bo.SagaBO;
 import tn.rnu.eniso.doserunner.order.bo.SagaStep;
 import tn.rnu.eniso.doserunner.order.bo.StockBO;
@@ -24,7 +22,6 @@ import tn.rnu.eniso.doserunner.order.messaging.OrderEventPublisher;
 import tn.rnu.eniso.doserunner.order.messaging.PickupConfirmedNotice;
 import tn.rnu.eniso.doserunner.order.shared.error.InvalidOrderException;
 import tn.rnu.eniso.doserunner.order.shared.error.NotFoundException;
-import tn.rnu.eniso.doserunner.order.shared.error.SagaEventRejectedException;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -61,13 +58,6 @@ public class SagaFacade {
     }
 
     @Transactional
-    public SagaOutcome onRobotAssigned(RobotAssigned event) {
-        return handle("RobotAssigned", event.getEventId(), event.getOrderId(),
-                (order, now) -> sagaBO.assign(order, event.getRobotId(), event.getMissionId(),
-                        event.getEtaSeconds(), now));
-    }
-
-    @Transactional
     public SagaOutcome onPickupConfirmed(PickupConfirmed event) {
         return handle(PICKUP_CONFIRMED, event.getEventId(), event.getOrderId(),
                 (order, now) -> sagaBO.pickUp(order, event.getRobotId(), now));
@@ -87,15 +77,9 @@ public class SagaFacade {
     }
 
     @Transactional
-    public SagaOutcome onDispatchTimedOut(DispatchTimedOut event) {
-        return handle("DispatchTimedOut", event.getEventId(), event.getOrderId(),
-                (order, now) -> sagaBO.timeOut(order, now));
-    }
-
-    @Transactional
     public OrderView confirmPickup(UUID orderId, String robotId, String pharmacistId) {
         requireActor(pharmacistId, "pharmacistId");
-        MedicationOrderEntity order = load(orderId);
+        MedicationOrderEntity order = lock(orderId);
         Instant now = clock.instant();
         applyStockEffect(order, sagaBO.confirmPickup(order, robotId, now));
         UUID eventId = recordOwnEvent(PICKUP_CONFIRMED, orderId, now);
@@ -107,7 +91,7 @@ public class SagaFacade {
     @Transactional
     public OrderView confirmDelivery(UUID orderId, String robotId, String nurseId) {
         requireActor(nurseId, "nurseId");
-        MedicationOrderEntity order = load(orderId);
+        MedicationOrderEntity order = lock(orderId);
         Instant now = clock.instant();
         applyStockEffect(order, sagaBO.confirmDelivery(order, robotId, nurseId, now));
         UUID eventId = recordOwnEvent(DELIVERY_CONFIRMED, orderId, now);
@@ -117,14 +101,14 @@ public class SagaFacade {
     }
 
     private SagaOutcome handle(String eventType, String rawEventId, String rawOrderId, SagaRule rule) {
-        UUID eventId = canonicalUuid(eventType, "eventId", rawEventId);
-        UUID orderId = canonicalUuid(eventType, "orderId", rawOrderId);
+        UUID eventId = SagaEventIds.canonical(eventType, "eventId", rawEventId);
+        UUID orderId = SagaEventIds.canonical(eventType, "orderId", rawOrderId);
+        MedicationOrderEntity order = lock(orderId);
         Instant now = clock.instant();
         if (!processedEvents.markProcessed(eventId, eventType, orderId, now)) {
             log.info("{} {} for order {} already processed, duplicate ignored", eventType, eventId, orderId);
             return SagaOutcome.DUPLICATE;
         }
-        MedicationOrderEntity order = load(orderId);
         SagaStep step = rule.apply(order, now);
         if (!step.applied()) {
             log.info("{} {} ignored for order {}: {}", eventType, eventId, orderId, step.ignoredBecause());
@@ -156,8 +140,8 @@ public class SagaFacade {
                 order.getDrugCode());
     }
 
-    private MedicationOrderEntity load(UUID orderId) {
-        return orders.findById(orderId).orElseThrow(() -> new NotFoundException("Order", orderId));
+    private MedicationOrderEntity lock(UUID orderId) {
+        return orders.findForUpdate(orderId).orElseThrow(() -> new NotFoundException("Order", orderId));
     }
 
     private boolean dispatchDeadlinePassed(UUID orderId, Instant now) {
@@ -167,22 +151,6 @@ public class SagaFacade {
     private static void requireActor(String actorId, String field) {
         if (actorId == null || actorId.isBlank()) {
             throw new InvalidOrderException(field + " is required");
-        }
-    }
-
-    private static UUID canonicalUuid(String eventType, String field, String value) {
-        UUID parsed = parseUuidOrNull(value);
-        if (parsed == null || !parsed.toString().equals(value)) {
-            throw new SagaEventRejectedException(eventType, null, field + " '" + value + "' is not a canonical UUID");
-        }
-        return parsed;
-    }
-
-    private static UUID parseUuidOrNull(String value) {
-        try {
-            return value == null ? null : UUID.fromString(value);
-        } catch (IllegalArgumentException notAUuid) {
-            return null;
         }
     }
 

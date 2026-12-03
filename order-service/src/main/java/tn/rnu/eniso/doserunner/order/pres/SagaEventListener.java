@@ -18,6 +18,7 @@ import tn.rnu.eniso.doserunner.contracts.messaging.Addresses;
 import tn.rnu.eniso.doserunner.contracts.messaging.AvroJmsMessages;
 import tn.rnu.eniso.doserunner.contracts.messaging.MessageHeaders;
 import tn.rnu.eniso.doserunner.order.config.MessagingConfig;
+import tn.rnu.eniso.doserunner.order.facade.DispatchArbitrationFacade;
 import tn.rnu.eniso.doserunner.order.facade.SagaFacade;
 
 import java.util.Map;
@@ -31,10 +32,13 @@ public class SagaEventListener {
 
     private final AvroJmsMessages messages;
     private final SagaFacade sagaFacade;
+    private final DispatchArbitrationFacade arbitrationFacade;
 
-    public SagaEventListener(AvroJmsMessages messages, SagaFacade sagaFacade) {
+    public SagaEventListener(AvroJmsMessages messages, SagaFacade sagaFacade,
+                             DispatchArbitrationFacade arbitrationFacade) {
         this.messages = messages;
         this.sagaFacade = sagaFacade;
+        this.arbitrationFacade = arbitrationFacade;
     }
 
     @JmsListener(destination = ORDER_SERVICE_QUEUE, containerFactory = MessagingConfig.SAGA_LISTENER_FACTORY)
@@ -55,11 +59,11 @@ public class SagaEventListener {
 
     private void dispatch(SpecificRecord event) {
         switch (event) {
-            case RobotAssigned assigned -> sagaFacade.onRobotAssigned(assigned);
+            case RobotAssigned assigned -> arbitrationFacade.onRobotAssigned(assigned);
             case PickupConfirmed pickup -> sagaFacade.onPickupConfirmed(pickup);
             case DeliveryConfirmed delivery -> sagaFacade.onDeliveryConfirmed(delivery);
             case MissionAborted aborted -> sagaFacade.onMissionAborted(aborted);
-            case DispatchTimedOut timedOut -> sagaFacade.onDispatchTimedOut(timedOut);
+            case DispatchTimedOut timedOut -> arbitrationFacade.onDispatchTimedOut(timedOut);
             default -> log.debug("{} is not a saga step for order-service, acknowledged",
                     event.getSchema().getName());
         }

@@ -18,17 +18,21 @@ public abstract class ContainersSupport {
     private static final String STARTUP_SCRIPT_IN_CONTAINER = "/opt/doserunner/start-broker.sh";
 
     @ServiceConnection
-    protected static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16.16");
+    protected static final PostgreSQLContainer POSTGRES = newPostgres();
 
     @ServiceConnection
-    protected static final ArtemisContainer ARTEMIS = brokerWithDeployedConfiguration();
+    protected static final ArtemisContainer ARTEMIS = newBrokerWithDeployedConfiguration();
 
     static {
         POSTGRES.start();
         ARTEMIS.start();
     }
 
-    private static ArtemisContainer brokerWithDeployedConfiguration() {
+    public static PostgreSQLContainer newPostgres() {
+        return new PostgreSQLContainer("postgres:16.16");
+    }
+
+    public static ArtemisContainer newBrokerWithDeployedConfiguration() {
         ArtemisContainer broker = new ArtemisContainer("apache/activemq-artemis:2.44.0");
         broker.withCopyFileToContainer(MountableFile.forHostPath(requiredPath(BROKER_CONFIGURATION)),
                         "/var/lib/artemis-instance/etc-override/broker.xml")

@@ -41,9 +41,17 @@ public class DispatchTimeoutStore {
                 (row, index) -> row.getTimestamp("deadline").toInstant(), orderId).stream().findFirst();
     }
 
+    public Optional<Intent> intentOf(UUID orderId) {
+        return jdbc.query("SELECT event_id, deadline FROM dispatch_timeout_outbox WHERE order_id = ?",
+                (row, index) -> new Intent(row.getObject("event_id", UUID.class),
+                        row.getTimestamp("deadline").toInstant()), orderId).stream().findFirst();
+    }
+
     public void markSent(UUID orderId) {
         jdbc.update("UPDATE dispatch_timeout_outbox SET sent_at = CURRENT_TIMESTAMP WHERE order_id = ?", orderId);
     }
 
     public record Pending(UUID orderId, UUID eventId, Instant deadline, String traceId, byte[] payload) { }
+
+    public record Intent(UUID eventId, Instant deadline) { }
 }
