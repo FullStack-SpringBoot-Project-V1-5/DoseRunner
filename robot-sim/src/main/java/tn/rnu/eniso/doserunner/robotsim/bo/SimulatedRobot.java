@@ -1,5 +1,6 @@
 package tn.rnu.eniso.doserunner.robotsim.bo;
 
+import java.time.Instant;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -8,7 +9,9 @@ import tn.rnu.eniso.doserunner.contracts.robot.RobotTelemetry;
 /** All state and telemetry I/O for one robot are serialized on this monitor. */
 public final class SimulatedRobot {
     public record Execution(SimulationCommand command, String traceId, String correlationId) { }
-    public record Snapshot(int x, int y, int battery, String activeMission, int lastAcceptedSeq, boolean waiting) { }
+    public record AbortedMission(Execution execution, String eventId, Instant occurredAt, String detail) { }
+    public record Snapshot(int x, int y, int battery, String activeMission, int lastAcceptedSeq,
+            boolean waiting, boolean disabled, List<AbortedMission> abortedMissions) { }
     private static final long SECOND = 1_000_000_000L;
     private final String id;
     private final int pharmacyX, pharmacyY;
@@ -17,7 +20,9 @@ public final class SimulatedRobot {
     private int x, y, battery = 100, lastSeq, index, failures;
     private long due;
     private Execution active, waiting;
-    private boolean stopped;
+    private boolean stopped, disabled;
+    // shortcut: local abort records are volatile; agree producer ownership before adding publication/recovery.
+    private List<AbortedMission> abortedMissions = List.of();
 
     public SimulatedRobot(String id, int pharmacyX, int pharmacyY) {
         this.id = id; this.pharmacyX = pharmacyX; this.pharmacyY = pharmacyY;
@@ -35,19 +40,24 @@ public final class SimulatedRobot {
             throw new IllegalArgumentException("Conflicting mission replay");
         }
         if (c.seq() <= lastSeq) throw new IllegalArgumentException("Unrecognized stale sequence");
+        if (disabled) throw new IllegalStateException("Robot disabled after low-battery breakdown");
         if (active != null && waiting != null) throw new IllegalStateException("Robot waiting slot full");
         accepted.put(missionId, c); lastSeq = c.seq();
         if (active == null) start(execution, now); else waiting = execution;
         return true;
     }
     private void start(Execution execution, long now) {
+        active = execution;
+        if (battery < 5) { breakdown(); return; }
         x = pharmacyX; y = pharmacyY; index = 0; failures = 0;
-        active = execution; due = now + SECOND;
+        due = now + SECOND;
         if (execution.command().waypoints().isEmpty()) complete(now);
     }
     public synchronized void tick(LongSupplier clock, Consumer<RobotTelemetry> publish) {
         long now = clock.getAsLong();
-        if (stopped || active == null || now < due) return;
+        if (stopped || disabled || active == null) return;
+        if (battery < 5) { breakdown(); return; }
+        if (now < due) return;
         var cell = active.command().waypoints().get(index);
         var telemetry = RobotTelemetry.newBuilder().setRobotId(id).setX(cell.x()).setY(cell.y()).setBattery(Math.max(0, battery - 1)).build();
         try {
@@ -60,7 +70,23 @@ public final class SimulatedRobot {
         x = cell.x(); y = cell.y(); battery = telemetry.getBattery(); index++; failures = 0;
         long finished = clock.getAsLong();
         due = finished + SECOND;
+        if (battery < 5) { breakdown(); return; }
         if (index == active.command().waypoints().size()) complete(finished);
+    }
+    private void breakdown() {
+        disabled = true;
+        var aborted = new ArrayList<AbortedMission>();
+        var occurredAt = Instant.now();
+        aborted.add(new AbortedMission(active, UUID.randomUUID().toString(), occurredAt,
+                "LOW_BATTERY: active mission stopped at battery " + battery));
+        if (waiting != null) aborted.add(new AbortedMission(waiting, UUID.randomUUID().toString(), occurredAt,
+                "LOW_BATTERY: waiting mission never started; robot disabled at battery " + battery));
+        abortedMissions = List.copyOf(aborted);
+        active = null; waiting = null;
+        for (var abort : abortedMissions) org.slf4j.LoggerFactory.getLogger(SimulatedRobot.class).warn(
+                "Local abort {} robot={} mission={} order={} traceId={} correlationId={} detail={}; MissionAborted publication pending producer approval",
+                abort.eventId(), id, abort.execution().command().missionId(), abort.execution().command().orderId(),
+                abort.execution().traceId(), abort.execution().correlationId(), abort.detail());
     }
     private void complete(long now) {
         org.slf4j.LoggerFactory.getLogger(SimulatedRobot.class).info("Mission {} completed by {} traceId={} correlationId={}",
@@ -70,7 +96,8 @@ public final class SimulatedRobot {
     }
     public synchronized Execution active() { return active; }
     public synchronized Snapshot snapshot() {
-        return new Snapshot(x, y, battery, active == null ? null : active.command().missionId(), lastSeq, waiting != null);
+        return new Snapshot(x, y, battery, active == null ? null : active.command().missionId(), lastSeq,
+                waiting != null, disabled, abortedMissions);
     }
     public synchronized void stop() { stopped = true; active = null; waiting = null; }
 }

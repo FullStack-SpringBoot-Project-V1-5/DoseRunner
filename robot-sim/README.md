@@ -15,7 +15,9 @@ output adapter. No DAO is needed for volatile simulation state.
 - Each robot starts at the configured pharmacy, default (0,0), with 100% battery.
   Every new mission starts at the pharmacy, without simulating a return trip.
   Battery persists across missions within the process; each cell costs 1%, floor 0.
-  Reaching 0 does not stop this synthetic simulation. No charging policy is implied.
+  C020 stops the robot when a successfully published cell drops battery below 5%.
+  Battery 5% is still operational; the 5→4 cell is its last movement. Breakdown
+  takes precedence over route completion, including on the final cell.
 - Waypoints exclude the pharmacy. They must be nonnegative, adjacent by Manhattan
   distance 1, and distinct, including no return to the starting cell. At most
   10,000 movements, matching C005's allocation bound. Empty routes complete
@@ -28,6 +30,8 @@ output adapter. No DAO is needed for volatile simulation state.
   slot raises an exception without accepting the command or changing sequence
   state; broker retries may accept it once a slot frees, or send it to DLQ.
   Operators must inspect/replay such DLQ commands after capacity returns.
+  After breakdown, the active and already accepted waiting mission are locally
+  aborted; waiting work never starts. The robot stays disabled until restart.
 - Positive increasing sequences may have gaps. Mission history uses parsed UUID
   keys, so changing UUID letter casing cannot create another mission identity.
   The original payload (including ID spelling and seq) is retained for this
@@ -53,6 +57,31 @@ input acknowledgment. Exceptions roll back; unchanged C004 configuration retries
 three total deliveries then routes to DLQ. Exact known replays return successfully.
 A crash after acceptance/before JMS commit can replay; the live process suppresses
 it, but a restarted process has no such history.
+
+## C020 breakdown slice — publication pending
+
+The disabled robot retains immutable local records for both affected missions,
+with distinct stable IDs, one breakdown timestamp and each command's original
+order, mission, trace and JMS correlation. It freezes its last position/battery
+and emits no further movement telemetry. Other robots keep working. Exact
+previously accepted replays still acknowledge as no-ops; changed payloads reject.
+New commands for the disabled robot roll back without changing sequence/history,
+then follow the existing three-delivery/DLQ policy. They are never silently accepted.
+
+These are local failure records exposed by the internal snapshot and logs.
+**The simulator does not publish MissionAborted:** frozen producer ownership is
+dispatch-service and shared-owner approval remains pending. No enable flag or
+dormant publisher bypasses that agreement. Outgoing abort encoding, persistent
+publication and retry acceptance remain incomplete; C020 stays in_progress.
+Approved retry policy and the remaining owner decision are recorded in
+[C020 breakdown](../docs/C020_ROBOT_BREAKDOWN.md). The initial assignment-acceptance
+gate, broker filters, telemetry v1 and HA configuration remain unchanged.
+No persisted robot/mission update, compensation or reassignment is implemented.
+
+Local failure records, disabled state and all accepted history are lost on restart.
+Restart is not a recovery procedure: acknowledged work or unsent failure facts may
+be lost and old commands can execute again. Shutdown retains failure records for
+inspection in the current process but does not persist or publish them.
 
 Each movement publishes a persistent Avro BytesMessage to the multicast
 `robot.telemetry` topic. The body has exactly frozen v1 fields robotId, x, y,
@@ -113,8 +142,8 @@ single-broker Compose deployment is preserved; mission failover is C019.
 ```sh
 rtk proxy ./mvnw -B -ntp -Dmaven.repo.local=/tmp/doserunner-maven/repository \
   -pl robot-sim -am \
-  -Dtest=SimulationFleetTest,MissionCommandListenerTest,RobotSimApplicationSmokeTest \
-  -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=RobotSimulationIT verify
+  -Dtest=SimulationFleetTest,RobotBreakdownTest,MissionCommandListenerTest,RobotSimApplicationSmokeTest \
+  -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=RobotSimulationIT,RobotBreakdownIT verify
 rtk proxy ./mvnw -B -ntp -Dmaven.repo.local=/tmp/doserunner-maven/repository verify
 ```
 

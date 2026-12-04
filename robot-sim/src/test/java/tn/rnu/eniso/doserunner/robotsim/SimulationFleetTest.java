@@ -137,15 +137,19 @@ class SimulationFleetTest {
         assertThat(fleet.snapshot("R-01").x()).isEqualTo(2);
         assertThat(fleet.snapshot("R-01").battery()).isEqualTo(98);
     }
-    @Test void batteryFloorsAtZeroAndRestartLosesHistory() {
+    @Test void breakdownStopsAtFourAndRestartLosesHistory() {
         var points=new GridPoint[101]; for(int i=0;i<101;i++) points[i]=new GridPoint(i+1,0);
         var c=command("R-01",1,points); fleet.accept(c,null,null);
         for(int i=1;i<=101;i++) tick("R-01",i);
-        assertThat(fleet.snapshot("R-01").battery()).isZero();
+        assertThat(fleet.snapshot("R-01").battery()).isEqualTo(4);
+        assertThat(fleet.snapshot("R-01").x()).isEqualTo(96);
+        assertThat(fleet.snapshot("R-01").disabled()).isTrue();
         var restarted=new SimulationFleet(publisher,System::nanoTime,0,0,false);
         try {
             assertThat(restarted.accept(c,null,null)).isTrue();
             assertThat(restarted.snapshot("R-01").battery()).isEqualTo(100);
+            assertThat(restarted.snapshot("R-01").disabled()).isFalse();
+            assertThat(restarted.snapshot("R-01").abortedMissions()).isEmpty();
         } finally { restarted.close(); }
     }
     @Test void configuredPharmacyAndShutdown() {
