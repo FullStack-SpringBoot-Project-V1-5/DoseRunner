@@ -19,21 +19,24 @@ public class DispatchRaceStore {
     public Optional<DispatchRace> find(UUID orderId) {
         return jdbc.query("""
                 SELECT order_id, outcome, cause_event_id, mission_id, robot_id, assignment_fingerprint,
-                       decision_event_id, decided_at
+                       assignment_semantic_fingerprint, decision_event_id, decided_at
                 FROM dispatch_race WHERE order_id = ?
                 """, (row, index) -> new DispatchRace(row.getObject("order_id", UUID.class),
                 DispatchRace.Winner.valueOf(row.getString("outcome")), row.getObject("cause_event_id", UUID.class),
                 row.getString("mission_id"), row.getString("robot_id"), row.getBytes("assignment_fingerprint"),
-                row.getObject("decision_event_id", UUID.class), row.getTimestamp("decided_at").toInstant()),
+                row.getBytes("assignment_semantic_fingerprint"), row.getObject("decision_event_id", UUID.class),
+                row.getTimestamp("decided_at").toInstant()),
                 orderId).stream().findFirst();
     }
 
     public void record(DispatchRace race) {
         jdbc.update("""
                 INSERT INTO dispatch_race (order_id, outcome, cause_event_id, mission_id, robot_id,
-                                           assignment_fingerprint, decision_event_id, decided_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                                           assignment_fingerprint, assignment_semantic_fingerprint,
+                                           decision_event_id, decided_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, race.orderId(), race.winner().name(), race.causeEventId(), race.missionId(), race.robotId(),
-                race.assignmentFingerprint(), race.decisionEventId(), Timestamp.from(race.decidedAt()));
+                race.assignmentFingerprint(), race.assignmentSemanticFingerprint(), race.decisionEventId(),
+                Timestamp.from(race.decidedAt()));
     }
 }

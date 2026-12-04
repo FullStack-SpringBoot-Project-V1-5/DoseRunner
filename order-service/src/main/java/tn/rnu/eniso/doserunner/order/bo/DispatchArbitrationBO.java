@@ -8,6 +8,7 @@ import tn.rnu.eniso.doserunner.order.shared.error.SagaEventNotApplicableYetExcep
 import tn.rnu.eniso.doserunner.order.shared.error.SagaEventRejectedException;
 
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Optional;
 
 @Component
@@ -27,14 +28,15 @@ public class DispatchArbitrationBO {
     }
 
     public DispatchVerdict arbitrateAssignment(MedicationOrderEntity order, Optional<DispatchRace> race,
-                                               String robotId, String missionId, int etaSeconds, Instant now) {
-        requireText(order, robotId, "robotId");
-        requireText(order, missionId, "missionId");
+                                               AssignmentCandidate candidate, Instant now) {
+        requireText(order, candidate.robotId(), "robotId");
+        requireText(order, candidate.missionId(), "missionId");
         if (race.isPresent()) {
-            return afterTheRace(race.get(), robotId, missionId);
+            return afterTheRace(order, race.get(), candidate);
         }
         return switch (order.getStatus()) {
-            case VALIDATED -> DispatchVerdict.accepted(saga.assign(order, robotId, missionId, etaSeconds, now));
+            case VALIDATED -> DispatchVerdict.accepted(saga.assign(order, candidate.robotId(), candidate.missionId(),
+                    candidate.etaSeconds(), now));
             case PLACED -> throw new SagaEventNotApplicableYetException(ROBOT_ASSIGNED, order.getId(),
                     order.getStatus());
             case MANUAL_DELIVERY -> DispatchVerdict.rejected(
@@ -58,15 +60,24 @@ public class DispatchArbitrationBO {
         };
     }
 
-    private static DispatchVerdict afterTheRace(DispatchRace race, String robotId, String missionId) {
+    private static DispatchVerdict afterTheRace(MedicationOrderEntity order, DispatchRace race,
+                                                AssignmentCandidate candidate) {
         if (race.winner() == DispatchRace.Winner.TIMED_OUT) {
             return DispatchVerdict.rejected(DISPATCH_TIMEOUT, "the dispatch timeout already won");
         }
-        if (race.accepted(missionId, robotId)) {
-            return DispatchVerdict.reuseAcceptance();
+        if (!race.missionId().equals(candidate.missionId())) {
+            return DispatchVerdict.rejected(OTHER_ASSIGNMENT_ACCEPTED,
+                    "mission " + race.missionId() + " on robot " + race.robotId() + " was already accepted");
         }
-        return DispatchVerdict.rejected(OTHER_ASSIGNMENT_ACCEPTED,
-                "mission " + race.missionId() + " on robot " + race.robotId() + " was already accepted");
+        if (race.assignmentSemanticFingerprint() == null) {
+            throw new SagaEventRejectedException(ROBOT_ASSIGNED, order.getId(), "mission " + candidate.missionId()
+                    + " was accepted without a recorded assignment content, a replay cannot be proven equivalent");
+        }
+        if (!Arrays.equals(race.assignmentSemanticFingerprint(), candidate.semanticFingerprint())) {
+            throw new SagaEventRejectedException(ROBOT_ASSIGNED, order.getId(), "replay of accepted mission "
+                    + candidate.missionId() + " carries different assignment content");
+        }
+        return DispatchVerdict.reuseAcceptance();
     }
 
     private DispatchVerdict timeoutAfterTheRace(MedicationOrderEntity order, DispatchRace race, Instant now) {

@@ -12,6 +12,7 @@ import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
 import tn.rnu.eniso.doserunner.contracts.events.RobotAssigned;
 import tn.rnu.eniso.doserunner.contracts.messaging.AvroMessageCodec;
+import tn.rnu.eniso.doserunner.order.bo.AssignmentCandidate;
 import tn.rnu.eniso.doserunner.order.bo.DispatchArbitrationBO;
 import tn.rnu.eniso.doserunner.order.bo.DispatchVerdict;
 import tn.rnu.eniso.doserunner.order.bo.StockBO;
@@ -46,6 +47,7 @@ public class DispatchArbitrationFacade {
 
     private static final String ROBOT_ASSIGNED = "RobotAssigned";
     private static final String DISPATCH_TIMED_OUT = "DispatchTimedOut";
+    private static final String EVENT_ID_EXCLUDED_FROM_CONTENT = "";
 
     private final MedicationOrderRepository orders;
     private final StockItemRepository stockItems;
@@ -79,18 +81,21 @@ public class DispatchArbitrationFacade {
     public SagaOutcome onRobotAssigned(RobotAssigned event) {
         UUID eventId = SagaEventIds.canonical(ROBOT_ASSIGNED, "eventId", event.getEventId());
         UUID orderId = SagaEventIds.canonical(ROBOT_ASSIGNED, "orderId", event.getOrderId());
+        SagaEventIds.canonical(ROBOT_ASSIGNED, "missionId", event.getMissionId());
         MedicationOrderEntity order = lock(orderId);
         Instant now = clock.instant();
         byte[] fingerprint = fingerprintOf(event);
+        AssignmentCandidate candidate = new AssignmentCandidate(event.getRobotId(), event.getMissionId(),
+                event.getEtaSeconds(), semanticFingerprintOf(event));
         InboxResult inbox = processedEvents.record(eventId, ROBOT_ASSIGNED, orderId, fingerprint, now);
         if (inbox != InboxResult.FIRST_SEEN) {
             return duplicate(ROBOT_ASSIGNED, eventId, orderId, inbox);
         }
         Optional<DispatchRace> race = races.find(orderId);
-        DispatchVerdict verdict = arbitration.arbitrateAssignment(order, race, event.getRobotId(),
-                event.getMissionId(), event.getEtaSeconds(), now);
+        DispatchVerdict verdict = arbitration.arbitrateAssignment(order, race, candidate, now);
         return settle(ROBOT_ASSIGNED, eventId, order, race, verdict,
-                new Candidate(event.getMissionId(), event.getRobotId(), fingerprint), now);
+                new Candidate(event.getMissionId(), event.getRobotId(), fingerprint, candidate.semanticFingerprint()),
+                now);
     }
 
     @Transactional
@@ -118,7 +123,8 @@ public class DispatchArbitrationFacade {
             boolean accepted = verdict.winner() == DispatchRace.Winner.ACCEPTED;
             races.record(new DispatchRace(order.getId(), verdict.winner(), causeEventId,
                     accepted ? candidate.missionId() : null, accepted ? candidate.robotId() : null,
-                    accepted ? candidate.fingerprint() : null, decisionId.orElseThrow(), now));
+                    accepted ? candidate.fingerprint() : null, accepted ? candidate.semanticFingerprint() : null,
+                    decisionId.orElseThrow(), now));
         }
         log.info("{} {} for order {}: {}, order is {}, reply {}", eventType, causeEventId, order.getId(),
                 verdict.step().applied() ? "applied" : verdict.step().ignoredBecause(), order.getStatus(),
@@ -221,12 +227,16 @@ public class DispatchArbitrationFacade {
         }
     }
 
+    private byte[] semanticFingerprintOf(RobotAssigned event) {
+        return fingerprintOf(RobotAssigned.newBuilder(event).setEventId(EVENT_ID_EXCLUDED_FROM_CONTENT).build());
+    }
+
     private static String currentTraceId() {
         String traceId = MDC.get(TraceHeaders.MDC_TRACE_ID);
         return traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
     }
 
-    private record Candidate(String missionId, String robotId, byte[] fingerprint) {
-        static final Candidate NONE = new Candidate(null, null, null);
+    private record Candidate(String missionId, String robotId, byte[] fingerprint, byte[] semanticFingerprint) {
+        static final Candidate NONE = new Candidate(null, null, null, null);
     }
 }
