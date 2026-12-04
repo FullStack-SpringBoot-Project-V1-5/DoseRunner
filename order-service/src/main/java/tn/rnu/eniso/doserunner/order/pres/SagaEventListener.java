@@ -20,8 +20,10 @@ import tn.rnu.eniso.doserunner.contracts.messaging.MessageHeaders;
 import tn.rnu.eniso.doserunner.order.config.MessagingConfig;
 import tn.rnu.eniso.doserunner.order.facade.DispatchArbitrationFacade;
 import tn.rnu.eniso.doserunner.order.facade.SagaFacade;
+import tn.rnu.eniso.doserunner.order.shared.error.SagaEventRejectedException;
 
 import java.util.Map;
+import java.util.UUID;
 
 @Component
 public class SagaEventListener {
@@ -47,7 +49,7 @@ public class SagaEventListener {
         try {
             putIfPresent(TraceHeaders.MDC_TRACE_ID, message.getStringProperty(MessageHeaders.TRACE_ID));
             putIfPresent(MessageHeaders.ORDER_ID, message.getStringProperty(MessageHeaders.ORDER_ID));
-            dispatch(messages.fromMessage(message));
+            dispatch(message, messages.fromMessage(message));
         } finally {
             if (previousContext == null) {
                 MDC.clear();
@@ -57,15 +59,50 @@ public class SagaEventListener {
         }
     }
 
-    private void dispatch(SpecificRecord event) {
+    private void dispatch(Message message, SpecificRecord event) throws JMSException {
         switch (event) {
-            case RobotAssigned assigned -> arbitrationFacade.onRobotAssigned(assigned);
+            case RobotAssigned assigned -> {
+                requireHeadersBoundTo(message, assigned, assigned.getOrderId());
+                arbitrationFacade.onRobotAssigned(assigned);
+            }
             case PickupConfirmed pickup -> sagaFacade.onPickupConfirmed(pickup);
             case DeliveryConfirmed delivery -> sagaFacade.onDeliveryConfirmed(delivery);
             case MissionAborted aborted -> sagaFacade.onMissionAborted(aborted);
-            case DispatchTimedOut timedOut -> arbitrationFacade.onDispatchTimedOut(timedOut);
+            case DispatchTimedOut timedOut -> {
+                requireHeadersBoundTo(message, timedOut, timedOut.getOrderId());
+                arbitrationFacade.onDispatchTimedOut(timedOut);
+            }
             default -> log.debug("{} is not a saga step for order-service, acknowledged",
                     event.getSchema().getName());
+        }
+    }
+
+    private static void requireHeadersBoundTo(Message message, SpecificRecord event, String payloadOrderId)
+            throws JMSException {
+        String eventType = event.getSchema().getName();
+        String eventTypeHeader = message.getStringProperty(MessageHeaders.EVENT_TYPE);
+        if (!eventType.equals(eventTypeHeader)) {
+            throw new SagaEventRejectedException(eventType, null, "header " + MessageHeaders.EVENT_TYPE + " is '"
+                    + eventTypeHeader + "' for a " + eventType + " payload");
+        }
+        String orderIdHeader = message.getStringProperty(MessageHeaders.ORDER_ID);
+        UUID headerOrder = canonicalOrNull(orderIdHeader);
+        if (headerOrder == null) {
+            throw new SagaEventRejectedException(eventType, null, "header " + MessageHeaders.ORDER_ID + " '"
+                    + orderIdHeader + "' is not a canonical UUID");
+        }
+        if (!orderIdHeader.equals(payloadOrderId)) {
+            throw new SagaEventRejectedException(eventType, headerOrder, "header " + MessageHeaders.ORDER_ID
+                    + " does not match the payload orderId '" + payloadOrderId + "'");
+        }
+    }
+
+    private static UUID canonicalOrNull(String value) {
+        try {
+            UUID parsed = value == null ? null : UUID.fromString(value);
+            return parsed != null && parsed.toString().equals(value) ? parsed : null;
+        } catch (IllegalArgumentException notAUuid) {
+            return null;
         }
     }
 
