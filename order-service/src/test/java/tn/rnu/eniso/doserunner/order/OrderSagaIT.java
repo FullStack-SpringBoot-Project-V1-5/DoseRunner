@@ -31,6 +31,7 @@ import tn.rnu.eniso.doserunner.order.support.ContainersSupport;
 import tn.rnu.eniso.doserunner.order.support.TestStock;
 
 import java.time.Duration;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
@@ -249,7 +250,7 @@ class OrderSagaIT extends ContainersSupport {
 
     private static RobotAssigned robotAssigned(UUID orderId, String robotId, String missionId) {
         return RobotAssigned.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(now())
-                .setOrderId(orderId.toString()).setRobotId(robotId).setMissionId(missionId).setEtaSeconds(42)
+                .setOrderId(orderId.toString()).setRobotId(robotId).setMissionId(mission(missionId)).setEtaSeconds(42)
                 .setPath(List.of(new GridPoint(0, 0), new GridPoint(12, 3))).build();
     }
 
@@ -265,7 +266,7 @@ class OrderSagaIT extends ContainersSupport {
 
     private static MissionAborted missionAborted(UUID orderId, String robotId, String missionId, AbortReason reason) {
         return MissionAborted.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(now())
-                .setOrderId(orderId.toString()).setRobotId(robotId).setMissionId(missionId).setReason(reason)
+                .setOrderId(orderId.toString()).setRobotId(robotId).setMissionId(mission(missionId)).setReason(reason)
                 .setDetail(null).build();
     }
 
@@ -275,5 +276,9 @@ class OrderSagaIT extends ContainersSupport {
                         .setEventId(row.getObject("event_id", UUID.class).toString())
                         .setOccurredAt(row.getTimestamp("deadline").toInstant())
                         .setOrderId(orderId.toString()).build(), orderId);
+    }
+
+    private static String mission(String label) {
+        return UUID.nameUUIDFromBytes(label.getBytes(StandardCharsets.UTF_8)).toString();
     }
 }

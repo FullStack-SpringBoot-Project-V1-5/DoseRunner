@@ -50,10 +50,12 @@ import tn.rnu.eniso.doserunner.order.support.TestStock;
 import tn.rnu.eniso.doserunner.testsupport.TestJwtConfiguration;
 
 import java.time.Duration;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -154,7 +156,7 @@ class DispatchArbitrationIT {
         DispatchDecision decision = messages.fromMessage(message, DispatchDecision.class);
         assertThat(decision.getOutcome()).isEqualTo(DispatchDecisionOutcome.ACCEPTED);
         assertThat(decision.getCausationEventId()).isEqualTo(assigned.getEventId());
-        assertThat(decision.getMissionId()).isEqualTo("M-" + orderId);
+        assertThat(decision.getMissionId()).isEqualTo(mission("M-" + orderId));
         assertThat(decision.getRobotId()).isEqualTo("R-01");
         assertThat(decision.getReason()).isNull();
         assertThat(message.getStringProperty(MessageHeaders.EVENT_TYPE)).isEqualTo("DispatchDecision");
@@ -194,7 +196,7 @@ class DispatchArbitrationIT {
         assertThat(timedOut.getReason()).isEqualTo("DISPATCH_TIMEOUT");
         DispatchDecision rejected = storedDecision(late.getEventId());
         assertThat(rejected.getOutcome()).isEqualTo(DispatchDecisionOutcome.REJECTED);
-        assertThat(rejected.getMissionId()).isEqualTo("M-late-" + orderId);
+        assertThat(rejected.getMissionId()).isEqualTo(mission("M-late-" + orderId));
         assertThat(rejected.getRobotId()).isEqualTo("R-02");
         assertThat(rejected.getReason()).isEqualTo("DISPATCH_TIMEOUT");
     }
@@ -215,7 +217,7 @@ class DispatchArbitrationIT {
         sagaFacade.onPickupConfirmed(PickupConfirmed.newBuilder().setEventId(UUID.randomUUID().toString())
                 .setOccurredAt(now()).setOrderId(orderId.toString()).setRobotId("R-03").setPharmacistId("u-ph")
                 .build());
-        RobotAssigned replay = robotAssigned(orderId, "R-03", "M-3-" + orderId);
+        RobotAssigned replay = RobotAssigned.newBuilder(first).setEventId(UUID.randomUUID().toString()).build();
         assertThat(arbitration.onRobotAssigned(replay)).isEqualTo(SagaOutcome.IGNORED);
 
         assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.PICKED_UP);
@@ -236,7 +238,7 @@ class DispatchArbitrationIT {
 
         assertThat(arbitration.onRobotAssigned(assigned)).isEqualTo(SagaOutcome.DUPLICATE);
         assertThat(sentAt(acceptance)).isNull();
-        RobotAssigned tampered = RobotAssigned.newBuilder(assigned).setMissionId("M-other").build();
+        RobotAssigned tampered = RobotAssigned.newBuilder(assigned).setMissionId(mission("M-other")).build();
         assertThatThrownBy(() -> arbitration.onRobotAssigned(tampered))
                 .isInstanceOf(SagaEventRejectedException.class);
 
@@ -376,6 +378,78 @@ class DispatchArbitrationIT {
         assertThat(stock.available(drug)).isEqualTo((orders - acceptedOrders) * QTY);
     }
 
+    @Test
+    void aFreshReplayOfTheAcceptedMissionWithOtherContentChangesNothingAndAnEquivalentOneReusesTheAcceptance() {
+        String drug = stock.newDrug(false, 10);
+        UUID orderId = validatedOrder(drug);
+        RobotAssigned accepted = robotAssigned(orderId, "R-11", "M-11-" + orderId);
+        arbitration.onRobotAssigned(accepted);
+        UUID acceptance = decisionIdFor(accepted.getEventId());
+        drainDecisions();
+        byte[] acceptedBytes = payloadOf(acceptance);
+        Map<String, Object> winnerBefore = raceRow(orderId);
+
+        List<RobotAssigned> conflicting = List.of(
+                freshCopy(accepted).setEtaSeconds(accepted.getEtaSeconds() + 1).build(),
+                freshCopy(accepted).setPath(List.of(new GridPoint(0, 0), new GridPoint(1, 1))).build(),
+                freshCopy(accepted).setRobotId("R-99").build(),
+                freshCopy(accepted).setOccurredAt(accepted.getOccurredAt().plusSeconds(1)).build());
+        for (RobotAssigned replay : conflicting) {
+            assertThatThrownBy(() -> arbitration.onRobotAssigned(replay))
+                    .isInstanceOf(SagaEventRejectedException.class);
+        }
+
+        OrderView order = orderFacade.get(orderId);
+        assertThat(order.status()).isEqualTo(OrderStatus.ASSIGNED);
+        assertThat(order.robotId()).isEqualTo("R-11");
+        assertThat(order.etaSeconds()).isEqualTo(accepted.getEtaSeconds());
+        assertThat(stock.reserved(drug)).isEqualTo(QTY);
+        assertThat(raceRow(orderId)).usingRecursiveComparison().isEqualTo(winnerBefore);
+        assertThat(payloadOf(acceptance)).isEqualTo(acceptedBytes);
+        assertThat(sentAt(acceptance)).as("a conflicting replay never re-arms the acceptance").isNotNull();
+        assertThat(decisionOutcomes(orderId)).containsExactly("ACCEPTED");
+        assertThat(processedEvents(orderId)).isEqualTo(1);
+
+        assertThat(arbitration.onRobotAssigned(freshCopy(accepted).build())).isEqualTo(SagaOutcome.IGNORED);
+        assertThat(sentAt(acceptance)).as("an equivalent replay re-sends the original acceptance").isNull();
+        assertThat(payloadOf(acceptance)).isEqualTo(acceptedBytes);
+        assertThat(decisionOutcomes(orderId)).containsExactly("ACCEPTED");
+        assertThat(stock.reserved(drug)).isEqualTo(QTY);
+    }
+
+    @Test
+    void dispatchMessagesWhoseHeadersDoNotMatchTheirBodyEndInTheDeadLetterQueueWithoutEffects() throws Exception {
+        String drug = stock.newDrug(false, 10);
+        UUID orderId = validatedOrder(drug);
+        UUID otherOrder = validatedOrder(drug);
+        MessageConsumer deadLetters = session.createConsumer(session.createQueue(Addresses.DLQ),
+                "bindingCase LIKE 'binding-%'");
+        RobotAssigned assigned = robotAssigned(orderId, "R-12", "M-12-" + orderId);
+
+        sendRaw(assigned, "binding-other-order", "RobotAssigned", otherOrder.toString());
+        sendRaw(assigned, "binding-wrong-type", "DispatchTimedOut", orderId.toString());
+        sendRaw(assigned, "binding-no-order", "RobotAssigned", null);
+        sendRaw(scheduledTimeout(orderId), "binding-timeout-other-order", "DispatchTimedOut", otherOrder.toString());
+
+        List<String> dead = new ArrayList<>();
+        Instant deadline = Instant.now().plus(Duration.ofSeconds(30));
+        while (dead.size() < 4 && Instant.now().isBefore(deadline)) {
+            Message message = deadLetters.receive(1_000);
+            if (message != null) {
+                dead.add(message.getStringProperty("bindingCase"));
+            }
+        }
+        assertThat(dead).containsExactlyInAnyOrder("binding-other-order", "binding-wrong-type", "binding-no-order",
+                "binding-timeout-other-order");
+        for (UUID untouched : List.of(orderId, otherOrder)) {
+            assertThat(orderFacade.get(untouched).status()).isEqualTo(OrderStatus.VALIDATED);
+            assertThat(processedEvents(untouched)).isZero();
+            assertThat(decisionOutcomes(untouched)).isEmpty();
+            assertThat(winner(untouched)).isNull();
+        }
+        assertThat(stock.reserved(drug)).isEqualTo(2 * QTY);
+    }
+
     private ConfigurableApplicationContext startSecondInstance() {
         return new SpringApplicationBuilder(OrderServiceApplication.class)
                 .web(WebApplicationType.NONE)
@@ -388,6 +462,27 @@ class DispatchArbitrationIT {
                         "--doserunner.order.saga.listener-enabled=false",
                         "--doserunner.order.dispatch-timeout.relay-enabled=false",
                         "--doserunner.order.dispatch-decision.relay-enabled=false");
+    }
+
+    private void sendRaw(org.apache.avro.specific.SpecificRecord event, String bindingCase, String eventType,
+                         String orderIdHeader) throws Exception {
+        MessageProducer producer = session.createProducer(session.createTopic(Addresses.EVENTS));
+        Message message = messages.toMessage(session, event);
+        message.setStringProperty(MessageHeaders.EVENT_TYPE, eventType);
+        if (orderIdHeader != null) {
+            message.setStringProperty(MessageHeaders.ORDER_ID, orderIdHeader);
+        }
+        message.setStringProperty(MessageHeaders.TRACE_ID, bindingCase);
+        message.setStringProperty("bindingCase", bindingCase);
+        producer.send(message);
+    }
+
+    private static RobotAssigned.Builder freshCopy(RobotAssigned original) {
+        return RobotAssigned.newBuilder(original).setEventId(UUID.randomUUID().toString());
+    }
+
+    private Map<String, Object> raceRow(UUID orderId) {
+        return jdbc.queryForMap("SELECT * FROM dispatch_race WHERE order_id = ?", orderId);
     }
 
     private int drainDecisions() {
@@ -474,7 +569,11 @@ class DispatchArbitrationIT {
 
     private static RobotAssigned robotAssigned(UUID orderId, String robotId, String missionId) {
         return RobotAssigned.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(now())
-                .setOrderId(orderId.toString()).setRobotId(robotId).setMissionId(missionId).setEtaSeconds(42)
+                .setOrderId(orderId.toString()).setRobotId(robotId).setMissionId(mission(missionId)).setEtaSeconds(42)
                 .setPath(List.of(new GridPoint(0, 0), new GridPoint(12, 3))).build();
+    }
+
+    private static String mission(String label) {
+        return UUID.nameUUIDFromBytes(label.getBytes(StandardCharsets.UTF_8)).toString();
     }
 }

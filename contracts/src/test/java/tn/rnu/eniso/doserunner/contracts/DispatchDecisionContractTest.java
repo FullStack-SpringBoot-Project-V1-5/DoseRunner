@@ -2,6 +2,7 @@ package tn.rnu.eniso.doserunner.contracts;
 
 import org.apache.avro.Schema;
 import org.apache.avro.SchemaNormalization;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
@@ -15,6 +16,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DispatchDecisionContractTest {
 
     private static final String FINGERPRINT_AGREED_WITH_DISPATCH = "c8299b441b70ea97";
+
+    @BeforeAll
+    static void trustTheContractClasses() {
+        AvroTrust.install();
+    }
 
     @Test
     void theSchemaKeepsTheFingerprintAgreedWithDispatch() {
