@@ -23,7 +23,9 @@ class RobotTelemetryFacadeTest {
     void rejectsInvalidReadingsBeforeDatabaseAccess(String id, int x, int y, int battery) {
         var robots = mock(RobotRepository.class);
         var facade = new RobotTelemetryFacade(robots);
-        assertThatThrownBy(() -> facade.update(new RobotTelemetry(id, x, y, battery)))
+        var reading = RobotTelemetry.newBuilder().setRobotId("R-01").setX(x).setY(y).setBattery(battery).build();
+        reading.setRobotId(id);
+        assertThatThrownBy(() -> facade.update(reading))
                 .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(robots);
     }

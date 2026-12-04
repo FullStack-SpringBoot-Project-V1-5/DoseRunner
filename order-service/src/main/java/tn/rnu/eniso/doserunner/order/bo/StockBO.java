@@ -27,6 +27,15 @@ public class StockBO {
         stock.setAvailable(stock.getAvailable() + qty);
     }
 
+    public void consume(StockItemEntity stock, int qty) {
+        requirePositive(qty);
+        if (stock.getReserved() < qty) {
+            throw new IllegalStateException("Cannot hand over " + qty + " units of " + stock.getDrugCode()
+                    + ": only " + stock.getReserved() + " reserved");
+        }
+        stock.setReserved(stock.getReserved() - qty);
+    }
+
     private static void requirePositive(int qty) {
         if (qty <= 0) {
             throw new InvalidOrderException("Quantity must be positive, got " + qty);

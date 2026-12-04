@@ -1,6 +1,6 @@
 # Niche integration — Apache Avro (owner: Chbel)
 
-Status: **week 1 (days 3–7)**. Avro is the single contract language of DoseRunner, for async messages on
+Status: **week 1 done, I2 and I3 proven (§9); week 2 saga, compensation, I4 and schema evolution done (§10)**. Avro is the single contract language of DoseRunner, for async messages on
 Artemis and for sync gRPC calls between order-service and dispatch-service.
 
 ## 1. Why Avro (the problem it solves)
@@ -53,7 +53,7 @@ jmsTemplate.send(Addresses.EVENTS, session -> {
 });
 ```
 
-Consuming (what dispatch-service will do for I3):
+Consuming (what dispatch-service's `OrderValidatedListener` does for I3):
 
 ```java
 @JmsListener(destination = "doserunner.events::dispatch-service", selector = "eventType = 'OrderValidated'")
@@ -112,8 +112,10 @@ How the codec handles two versions at once: the decoder resolves the writer sche
 `readerOnCurrentSchemaReadsBytesFromANewerRegisteredWriterSchema` writes a RobotTelemetry that has an extra
 `temperatureC` field and reads it back as the current `RobotTelemetry` class.
 
-Week 2 (not in this PR): `RobotTelemetry` v2 (`status` enum + `temperatureC`), plus the CI compatibility job that
-turns a breaking schema PR red.
+Week 2: the v1 → v2 evolution of `RobotTelemetry` (`status` enum with default `UNKNOWN`, nullable `temperatureC`) is
+proven in `RobotTelemetryEvolutionTest`: v1 writer + v2 reader, v2 writer + v1 reader, and a v3 that adds a field
+without a default is rejected by `SchemaCompatibility`. The CI job `avro-compat` compares every `.avsc` of a PR with
+the one on `develop` and fails when a schema is not backward compatible (§10).
 
 ## 5. Delivery guarantees and their limits
 
@@ -136,20 +138,37 @@ turns a breaking schema PR red.
 | Testcontainers | `OrderPlacementIT` (Postgres + Artemis) | stock and order committed together; 409 with no change when stock is short; **rollback of the reservation** when the insert fails; 8 concurrent orders on 5 units → exactly 5 placed |
 | Testcontainers | `FormularyCacheIT` | the second call issues **zero SQL statements** (Hibernate statistics); an update evicts both the item and the list |
 | Testcontainers | `OrderEventPublishingIT` | a real topic subscriber on Artemis receives `OrderPlaced` then `OrderValidated`, decodes them, and finds the request's `traceId` in the headers |
+| Testcontainers (I3) | `OrderToDispatchContractIT` | on the broker booted with the real `deploy/artemis/broker.xml`, the `doserunner.events::dispatch-service` queue receives **exactly one** `OrderValidated` and no `OrderPlaced` (the queue filter works); `eventType`, `traceId`, `orderId` properties set; the body has the OrderValidated fingerprint and decodes to the same orderId; canonical UUIDs, `pharmacistId` = JWT `sub`, destination grid point present |
+| Testcontainers (I2) | `OrderSecurityIT` | no token → 401, wrong role → 403, both as `ApiError` JSON with the traceId; NURSE on `POST /orders` → 201; PHARMACIST only on `/pharmacy/**` and formulary edits; a spoofed `X-User-Id` never overrides the token `sub` |
+| Testcontainers (I2) | `OrderRateLimitIT` | over its bucket a caller gets 429 + `Retry-After` + `ApiError` with traceId; buckets are per token subject; `/actuator/health` is never limited |
 | Testcontainers | `UiPagesIT` | Thymeleaf pages render; nurse → pharmacist flow through the forms |
 | Architecture | `PyramidArchitectureTest` (ArchUnit) | pres → facade → bo → dao, only facade uses `messaging`, bo has no Web/JPA/JMS, `@Transactional` only in facade |
 
-Run them with `./mvnw -pl order-service -am verify` (Docker must be running).
+Every Testcontainers test boots Artemis with the real `deploy/artemis/broker.xml` (path passed by Maven as the
+`broker.configuration` system property), so the tests use the same addresses, queue filters, DLQ and redelivery
+settings as compose and Kubernetes.
+
+Run them with `./mvnw -B -pl contracts,order-service -am verify` (Docker must be running).
 
 ## 7. How to try it
 
 ```bash
-docker compose -f deploy/compose/docker-compose.yml up --build -d postgres artemis order-service
-curl -s -X POST localhost:8082/orders -H 'Content-Type: application/json' -H 'X-User-Id: u-nurse-1' \
+sh deploy/compose/gen-jwt-key.sh
+docker compose -f deploy/compose/docker-compose.yml up -d --build --wait
+
+login() { curl -s -X POST localhost:8081/auth/login -H 'Content-Type: application/json' \
+          -d "{\"username\":\"$1\",\"password\":\"DoseRunner-2026\"}" | sed -E 's/.*"accessToken":"([^"]+)".*/\1/'; }
+NURSE=$(login nurse); PHARMA=$(login pharmacist)
+
+curl -s -X POST localhost:8082/orders -H "Authorization: Bearer $NURSE" -H 'Content-Type: application/json' \
+     -H 'x-request-id: try-1' \
      -d '{"patientRef":"P-0042","drugCode":"MORPH-10","qty":2,"ward":"CARDIO-2","room":"214"}'
-curl -s localhost:8082/pharmacy/queue
-curl -s -X POST localhost:8082/pharmacy/orders/<id>/validate -H 'X-User-Id: u-pharma-1'
+curl -s localhost:8082/pharmacy/queue -H "Authorization: Bearer $PHARMA"
+curl -s -X POST localhost:8082/pharmacy/orders/<id>/validate -H "Authorization: Bearer $PHARMA" -H 'x-request-id: try-1'
+docker compose -f deploy/compose/docker-compose.yml logs dispatch-service | grep try-1
 ```
+
+Without a token the REST API answers 401, and with the wrong role 403, both as `ApiError` JSON.
 
 UI: http://localhost:8082/ui/orders/new and http://localhost:8082/ui/pharmacy/queue. In the Artemis console
 (http://localhost:8161), the address `doserunner.events` shows the messages, with `eventType`/`traceId` as properties.
@@ -160,5 +179,123 @@ UI: http://localhost:8082/ui/orders/new and http://localhost:8082/ui/pharmacy/qu
   fallback (blueprint §12) is not needed. To be confirmed in `docs/retro-w1.md`.
 - **No schema registry**: the fingerprint plus a local `SchemaStore` is enough for the v1/v2 demo, and it means
   one less moving part in the cluster.
-- **Who is the user before I2**: `CurrentActor` uses the JWT principal first, then the `X-User-Id` dev header
-  (`doserunner.order.actor.user-header-enabled`), then a demo id per role. It is replaced by the JWT subject at I2.
+- **Who is the user (I2)**: on the REST API the actor is always the JWT `sub`. `CurrentActor` only falls back to
+  the `X-User-Id` dev header and then a demo id on the public `/ui/**` pages, which have no login yet (team
+  decision pending with identity-service).
+- **Security is shared, not copied**: order-service has no security class of its own. It uses `commons/sec`
+  (roles claim → `ROLE_*`, `ApiError` 401/403 with traceId, per-user `RateLimitFilter`).
+
+## 9. Integrations I2 and I3 (results)
+
+| Step | Proof in the tests | Proof on the running stack (docker-compose) |
+|---|---|---|
+| **I2**: identity's JWT accepted by order-service | `OrderSecurityIT`, `OrderRateLimitIT` | Login as `nurse` → `POST /orders` 201; no token → 401; nurse on `/pharmacy/orders/{id}/validate` → 403; pharmacist → 200 `VALIDATED` |
+| **I3**: Avro `OrderValidated` from order consumed by dispatch | `OrderToDispatchContractIT` (real `broker.xml`) | `deploy/compose/week1-gate.sh`: dispatch logs `Received OrderValidated … for order …` with the request's traceId, the robot accepts the mission and moves |
+
+Week 1 gate run on compose: **PASSED** (login → order → validation → Avro event on Artemis → dispatch →
+robot-sim moves, one traceId in the logs of identity, order, dispatch and robot-sim).
+
+Known issue in the gate script (owner: deploy): `week1-gate.sh` builds `docker compose -f $HERE/...` without
+quotes, so on a clone whose path contains a space every `logs` check reports FAIL even when the flow works.
+Quoting the compose file path fixes it.
+
+## 10. Week 2: order saga, compensation, I4 and the schema gate
+
+### 10.1 Saga in order-service
+order-service listens on `doserunner.events::order-service` (`SagaEventListener` → `SagaFacade` → `SagaBO`) and moves
+the order through the states agreed on day 8:
+`PLACED → VALIDATED → ASSIGNED → PICKED_UP → DELIVERED`, plus `MANUAL_DELIVERY` and `CANCELLED`
+(`V4__saga_state.sql` migrates old `COMPLETED` / `REJECTED` rows).
+
+| Event | Effect |
+|---|---|
+| `RobotAssigned` | `VALIDATED → ASSIGNED`, stores robot, mission and ETA. The same mission again is ignored, another mission is rejected |
+| `PickupConfirmed` | `ASSIGNED → PICKED_UP` for the assigned robot only; the reserved stock is consumed |
+| `DeliveryConfirmed` | `PICKED_UP → DELIVERED`, stores the receiving nurse |
+| `MissionAborted` | before pickup: back to `VALIDATED` (or `MANUAL_DELIVERY` + stock released once the dispatch deadline passed); after pickup: `MANUAL_DELIVERY` |
+| `DispatchTimedOut` | **compensation**: an order still `VALIDATED` goes to `MANUAL_DELIVERY` and its stock is released; ignored once the order moved on |
+
+- **Idempotence:** table `processed_event(event_id PK)`. The `eventId` is inserted in the same transaction as the
+  state change, so a redelivered event is a `DUPLICATE` and changes nothing.
+- **Out of order:** an event that arrives too early (for example `PickupConfirmed` before `RobotAssigned`) throws
+  `SagaEventNotApplicableYetException`; the transaction rolls back and Artemis redelivers it (1 s × 2, max 3), so it
+  is applied once the earlier event is in. An event that can never apply (unknown order, bad UUID, wrong robot) ends
+  in the DLQ.
+- The REST handovers `POST /pharmacy/orders/{id}/pickup` and `POST /orders/{id}/delivery` apply the same rules and
+  publish `PickupConfirmed` / `DeliveryConfirmed`. Their own `eventId` is recorded first, so the echo that comes back
+  from the broker is a duplicate.
+
+### 10.2 I4: ETA over gRPC with a circuit breaker
+`GET /orders/{id}/eta` calls dispatch's `FleetService/GetEta` (Avro over gRPC) through Resilience4j: a deadline
+(1 s), a `Retry` (2 attempts, transient codes only) and a `CircuitBreaker` named `dispatch`. When dispatch is down or
+the breaker is open, the answer is the fallback **"ETA unknown, order queued"**, and `/actuator/circuitbreakers`
+shows the state (`OPEN`, failure rate, not-permitted calls).
+
+Resilience4j is wired programmatically (registry + decorators) instead of `@CircuitBreaker` annotations. The only
+Spring starter in the 2.4.0 BOM is `resilience4j-spring-boot3`; it references
+`org.springframework.boot.actuate.health.HealthIndicator` and `HealthContributorAutoConfiguration`, which no longer
+exist in Spring Boot 4.1, so the starter does not load. The behaviour (breaker + fallback + retry + timeout) is the
+same as the blueprint asks.
+
+### 10.3 Tests
+| Test | What it proves |
+|---|---|
+| `SagaBOTest` (21) | every transition, the ignored / rejected / retried-later cases, the compensation |
+| `OrderSagaIT` (7, Postgres + Artemis, dispatch stubbed by sending its events) | happy path, duplicates, timeout compensation, timeout after assignment ignored, abort before / after pickup, out-of-order pickup applied on redelivery, unknown order in the DLQ |
+| `OrderHandoverIT` (3) | pickup / delivery REST, roles, 409 out of order, published events and their traceId |
+| `FleetEtaClientTest` (7, in-process gRPC) | deadline, retry on transient codes only, breaker opens and refuses calls |
+| `OrderEtaIT` (3) | dispatch unreachable → fallback message and breaker `OPEN` on `/actuator/circuitbreakers` |
+| `RobotTelemetryEvolutionTest` (6), `SchemaCompatibilityGateTest` (6) | v1 / v2 both ways, breaking v3 rejected, the CI gate |
+
+### 10.4 Points settled with the merge of `artemis/week2` (825dc94)
+- Telemetry: every producer and test now uses the `RobotTelemetry` builder; production stays **v1** on purpose
+  (v2 is proven by `RobotTelemetryEvolutionTest`, promoting it is a separate decision).
+- Compose: `DISPATCH_GRPC_ADDRESS=0.0.0.0` on dispatch and `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service` on
+  order-service are in `docker-compose.yml`, so I4 works on the stack.
+- A robot selected after the timeout no longer moves: dispatch waits for the order-service decision (§10.5).
+
+### 10.5 Initial-dispatch arbitration (`DispatchDecision`, agreed with dispatch on PR #17)
+order-service is the authority on who wins between the first robot assignment and the dispatch timeout. Dispatch
+publishes `RobotAssigned` only, and sends `MissionCommand` only after a matching `ACCEPTED` decision.
+
+New event `contracts/src/main/avro/events/DispatchDecision.avsc` (producer order-service, on `doserunner.events`,
+fingerprint `c8299b441b70ea97`, pinned by `DispatchDecisionContractTest`): `eventId`, `occurredAt`, `orderId`,
+`causationEventId`, `outcome` (`UNKNOWN` default / `ACCEPTED` / `TIMED_OUT` / `REJECTED`), nullable `missionId`,
+`robotId`, `reason`.
+
+Rule: **the first eligible order-service transaction that commits wins**. The order row is locked
+(`findForUpdate`, then inbox, then stock), and state, stock, inbox, winner (`dispatch_race`) and the decision
+(`dispatch_decision_outbox`) commit together (`V5__dispatch_arbitration.sql`).
+
+| Situation | Result |
+|---|---|
+| `RobotAssigned` on a `VALIDATED` order, no winner | `ASSIGNED`, winner ACCEPTED, `ACCEPTED` reply |
+| Scheduled timeout on a `VALIDATED` order, no winner | `MANUAL_DELIVERY`, stock released once, winner TIMED_OUT, `TIMED_OUT` reply (mission/robot null) |
+| Assignment after the timeout won | state and stock kept, `REJECTED` / `DISPATCH_TIMEOUT` for that candidate |
+| Timeout after the acceptance won | no-op, no reply |
+| Another candidate after the acceptance | `REJECTED` / `OTHER_ASSIGNMENT_ACCEPTED` |
+| The accepted mission again under a new `eventId`, identical content | the original `ACCEPTED` is published again, also after pickup |
+| The accepted mission again under a new `eventId`, other robot, ETA, path or `occurredAt` | refused (DLQ), acceptance, winner and stock unchanged |
+| Assignment before validation | retried by redelivery |
+| Same `eventId` with another payload | refused (DLQ), nothing changes |
+| A timeout that is not the scheduled one (other id or deadline) | refused (DLQ) |
+| `eventType` / `orderId` headers missing or not matching the Avro body | refused by the listener before any write (DLQ) |
+| `missionId` that is not a canonical UUID | refused (DLQ) |
+
+Two fingerprints are kept for an accepted assignment (`V6__accepted_assignment_identity.sql`): the full payload hash
+(inbox identity, contains the `eventId`) and a **semantic** hash of the same record with only `eventId` blanked. A
+replay of the accepted mission under a new `eventId` reuses the acceptance only if its semantic hash is identical;
+otherwise it fails closed. A winner recorded before V6 has no semantic hash, so a fresh replay of it cannot be proven
+equivalent and is refused.
+
+Replies are published by `DispatchDecisionRelay` from the outbox with the broker duplicate id
+`order:dispatch-decision:<eventId>`; the JMS send commits before the row is marked sent, so a lost marker resends the
+same bytes and the broker drops the copy. Tests: `DispatchArbitrationBOTest` (13), `SagaEventListenerTest` (15),
+`DispatchArbitrationIT` (10: acceptance first, timeout first, other candidate and equivalent replay after pickup,
+conflicting fresh replays, duplicates and tampered payload, forged timeout, header/body mismatches through the broker
+to the DLQ, rollback of everything on a failed write, broker failure and lost sent marker, assignment and timeout
+racing on **two application instances** with exactly one winner per order).
+
+Out of scope here (C020/C021): replacement missions after an abort. After an abort before pickup the order goes back to
+`VALIDATED`, a new candidate is rejected (`OTHER_ASSIGNMENT_ACCEPTED`) and the scheduled timeout moves the order to
+manual delivery without a reply.

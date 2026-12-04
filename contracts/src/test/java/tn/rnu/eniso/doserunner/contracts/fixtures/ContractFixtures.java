@@ -7,6 +7,8 @@ import tn.rnu.eniso.doserunner.contracts.common.OrderRef;
 import tn.rnu.eniso.doserunner.contracts.common.RobotRef;
 import tn.rnu.eniso.doserunner.contracts.events.AbortReason;
 import tn.rnu.eniso.doserunner.contracts.events.DeliveryConfirmed;
+import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
+import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
 import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.OrderPlaced;
@@ -81,6 +83,9 @@ public final class ContractFixtures {
                 DispatchTimedOut.newBuilder().setEventId("e6").setOccurredAt(NOW).setOrderId("o1").build(),
                 MissionAborted.newBuilder().setEventId("e7").setOccurredAt(NOW).setOrderId("o1")
                         .setRobotId("R-01").setMissionId("m1").setReason(AbortReason.LOW_BATTERY).build(),
+                DispatchDecision.newBuilder().setEventId("e8").setOccurredAt(NOW).setOrderId("o1")
+                        .setCausationEventId("e3").setOutcome(DispatchDecisionOutcome.ACCEPTED)
+                        .setMissionId("m1").setRobotId("R-01").setReason(null).build(),
                 MissionCommand.newBuilder().setMissionId("m1").setRobotId("R-01").setOrderId("o1").setSeq(1)
                         .setWaypoints(PATH).setCompartmentCode("C2").setIssuedAt(NOW).build(),
                 robotTelemetry());

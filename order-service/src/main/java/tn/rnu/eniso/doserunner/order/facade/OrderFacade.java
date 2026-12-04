@@ -43,11 +43,12 @@ public class OrderFacade {
     private final OrderBO orderBO;
     private final StockBO stockBO;
     private final OrderEventPublisher events;
+    private final DispatchTimeoutIntentFacade timeouts;
     private final Clock clock;
 
     public OrderFacade(MedicationOrderRepository orders, DrugRepository drugs, StockItemRepository stockItems,
                        WardRepository wards, OrderBO orderBO, StockBO stockBO, OrderEventPublisher events,
-                       Clock clock) {
+                       Clock clock, DispatchTimeoutIntentFacade timeouts) {
         this.orders = orders;
         this.drugs = drugs;
         this.stockItems = stockItems;
@@ -56,6 +57,7 @@ public class OrderFacade {
         this.stockBO = stockBO;
         this.events = events;
         this.clock = clock;
+        this.timeouts = timeouts;
     }
 
     @Transactional
@@ -85,6 +87,7 @@ public class OrderFacade {
         orderBO.validate(order, pharmacistId, now);
         WardEntity ward = wards.findById(order.getWardCode())
                 .orElseThrow(() -> new IllegalStateException("Ward " + order.getWardCode() + " disappeared"));
+        timeouts.record(order.getId(), now);
         events.publish(new OrderValidatedNotice(order.getId(), pharmacistId, destinationOf(order, ward),
                 order.isControlled(), now));
         log.info("Order {} validated by {}", orderId, pharmacistId);

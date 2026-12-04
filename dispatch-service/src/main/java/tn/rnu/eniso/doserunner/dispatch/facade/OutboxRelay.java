@@ -21,8 +21,7 @@ public class OutboxRelay {
         if (pending.isEmpty()) return false;
         var publication = pending.getFirst();
         publisher.publish(publication);
-        // A crash before this DB commit retries the same payload/duplicate IDs after restart.
-        store.markSent(publication.id());
+        store.markSent(publication);
         return true;
     }
 }

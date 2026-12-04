@@ -43,7 +43,9 @@ The application-address catch-all sets:
 
 JMSXGroupID provides ordering, not target routing; the frozen command convention
 also requires the `robotId` selector. No listeners or business message publishers
-are implemented in C004. HA remains deferred.
+are implemented in C004. C018 adds an opt-in replicated deployment; see
+[HA configuration and recovery](../../docs/C018_ARTEMIS_HA.md). The default
+single-broker XML, startup wrapper and Compose deployment remain unchanged.
 
 ### Compose and existing instances
 

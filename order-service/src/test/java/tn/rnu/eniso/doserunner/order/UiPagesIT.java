@@ -104,7 +104,7 @@ class UiPagesIT extends ContainersSupport {
         mvc.perform(post("/ui/pharmacy/orders/{id}/reject", orderId).param("reason", "wrong patient"))
                 .andExpect(flash().attribute("message", containsString("rejected")));
 
-        assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.CANCELLED);
     }
 
     @Test

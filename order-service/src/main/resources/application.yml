@@ -27,7 +27,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,circuitbreakers
   endpoint:
     health:
       probes:
@@ -42,11 +42,15 @@ doserunner:
     formulary-cache:
       maximum-size: 500
       time-to-live: 10m
-  # I2: JWT resource server (commons/sec). Compose sets DOSERUNNER_SECURITY_JWKSURI to identity-service.
+    fleet:
+      host: ${DOSERUNNER_ORDER_FLEET_HOST:localhost}
+      port: ${DOSERUNNER_ORDER_FLEET_PORT:9090}
+      deadline: 1s
+      max-attempts: 2
+    saga:
+      listener-enabled: true
   security:
     jwks-uri: http://localhost:8081/.well-known/jwks.json
-    # Thymeleaf pages stay open until the UI gets its own login (team decision pending).
-    # The REST API (/orders, /pharmacy, /formulary) needs a Bearer token.
     public-paths:
       - /ui/**
       - /css/**

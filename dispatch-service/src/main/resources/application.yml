@@ -3,7 +3,7 @@ spring:
     name: dispatch-service
   artemis:
     mode: native
-    broker-url: ${SPRING_ARTEMIS_BROKER_URL:tcp://localhost:61616}
+    broker-url: ${SPRING_ARTEMIS_BROKER_URL:tcp://localhost:61616?ha=true&reconnectAttempts=-1&initialConnectAttempts=0}
     user: ${SPRING_ARTEMIS_USER:artemis}
     password: ${SPRING_ARTEMIS_PASSWORD:artemis}
   datasource:
@@ -37,6 +37,11 @@ doserunner:
       - /ui/**          # fleet board stays open until the UI gets its own login (team decision pending)
 
 dispatch:
+  strategy: ${DISPATCH_STRATEGY:v1}
+  grpc:
+    enabled: ${DISPATCH_GRPC_ENABLED:true}
+    address: ${DISPATCH_GRPC_ADDRESS:127.0.0.1}
+    port: ${DISPATCH_GRPC_PORT:9090}
   messaging:
     pharmacy-x: ${DISPATCH_PHARMACY_X:0}
     pharmacy-y: ${DISPATCH_PHARMACY_Y:0}
