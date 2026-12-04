@@ -30,4 +30,14 @@ public class ReservationStore {
     public void consume(UUID order) {
         jdbc.update("UPDATE fleet_reservations SET consumed = true WHERE order_id = ?", order);
     }
+
+    public boolean blocked(UUID order) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM dispatch_order_outcome "
+            + "WHERE order_id = ? AND outcome <> 'ACCEPTED')", Boolean.class, order));
+    }
+
+    public void release(UUID order) {
+        jdbc.update("UPDATE fleet_reservations SET expires_at = LEAST(expires_at, CURRENT_TIMESTAMP) "
+            + "WHERE order_id = ? AND NOT consumed", order);
+    }
 }

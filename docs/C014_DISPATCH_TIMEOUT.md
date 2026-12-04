@@ -3,6 +3,15 @@
 Status: scheduling implemented for review; C014 remains **in_progress**. Logical
 cancellation and the joint saga acceptance checks remain Chbel's work.
 
+2026-12-03 continuation: the dispatch-side acceptance gate is implemented locally
+following user-reported Chbel agreement. The current protocol and owner changes
+are in [C014_C005_ASSIGNMENT_ACCEPTANCE_PROTOCOL.md](C014_C005_ASSIGNMENT_ACCEPTANCE_PROTOCOL.md).
+Dispatch publishes selection first, then waits for durable order-service
+acceptance before publishing a command. The new decision contract and expanded
+dispatch queue filter supersede the historical no-contract/filter-change scope
+below. The original timeout producer and its reliability semantics are preserved;
+Chbel's saga implementation and joint demonstration remain separate dependencies.
+
 ## Approved scope and baseline
 
 On 2026-11-30 Wassim authorized implementing the scheduling mechanism in

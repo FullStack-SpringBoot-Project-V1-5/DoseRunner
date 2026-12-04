@@ -23,10 +23,15 @@ public class DispatchEventPublisher {
         try {
             template.execute((SessionCallback<Void>) session -> {
                 try {
-                    send(session, session.createTopic(Addresses.EVENTS), codec.decode(publication.assigned(), RobotAssigned.class),
-                            publication, "assigned", false);
-                    send(session, session.createQueue(Addresses.ROBOT_COMMANDS), codec.decode(publication.command(), MissionCommand.class),
-                            publication, "command", true);
+                    if (publication.kind().equals("assigned")) {
+                        send(session, session.createTopic(Addresses.EVENTS), codec.decode(publication.assigned(), RobotAssigned.class),
+                                publication, "assigned", false);
+                    } else if (publication.kind().equals("command")) {
+                        send(session, session.createQueue(Addresses.ROBOT_COMMANDS), codec.decode(publication.command(), MissionCommand.class),
+                                publication, "command", true);
+                    } else {
+                        throw new IllegalArgumentException("Unknown publication kind");
+                    }
                     session.commit();
                     return null;
                 } catch (jakarta.jms.JMSException | RuntimeException e) {
@@ -37,9 +42,8 @@ public class DispatchEventPublisher {
         } catch (org.springframework.jms.JmsException error) {
             for (Throwable cause = error; cause != null; cause = cause.getCause()) {
                 if (cause instanceof org.apache.activemq.artemis.api.core.ActiveMQDuplicateIdException) {
-                    // Both stable IDs belong to the same immutable, atomically published pair.
                     org.slf4j.LoggerFactory.getLogger(DispatchEventPublisher.class)
-                            .info("Broker confirmed previously published mission {}", publication.missionId());
+                            .info("Broker confirmed previously published {} for mission {}", publication.kind(), publication.missionId());
                     return;
                 }
             }

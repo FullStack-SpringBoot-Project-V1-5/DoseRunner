@@ -5,8 +5,10 @@ import org.apache.avro.SchemaNormalization;
 import org.junit.jupiter.api.Test;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
+import tn.rnu.eniso.doserunner.contracts.messaging.AvroMessageCodec;
 
 import java.time.Instant;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -22,20 +24,27 @@ class DispatchDecisionContractTest {
     }
 
     @Test
-    void anUnknownOutcomeIsTheDefaultSoAReaderFailsClosed() {
-        Schema outcome = DispatchDecision.getClassSchema().getField("outcome").schema();
-
-        assertThat(outcome.getEnumDefault()).isEqualTo(DispatchDecisionOutcome.UNKNOWN.name());
-        assertThat(DispatchDecision.getClassSchema().getField("outcome").defaultVal()).isEqualTo("UNKNOWN");
+    void decisionIsDiscoverableAndRoundTripsAllOutcomesWithSingleObjectEncoding() throws Exception {
+        AvroMessageCodec codec = AvroMessageCodec.forContracts();
+        for (DispatchDecisionOutcome outcome : DispatchDecisionOutcome.values()) {
+            DispatchDecision event = DispatchDecision.newBuilder().setEventId(UUID.randomUUID().toString())
+                    .setOccurredAt(Instant.ofEpochMilli(1234)).setOrderId(UUID.randomUUID().toString())
+                    .setCausationEventId(UUID.randomUUID().toString()).setOutcome(outcome).build();
+            assertThat(codec.decode(codec.encode(event))).isEqualTo(event);
+            assertThat(DispatchDecision.fromByteBuffer(event.toByteBuffer())).isEqualTo(event);
+        }
     }
 
     @Test
-    void missionRobotAndReasonAreOptionalForATimeout() {
-        DispatchDecision timedOut = DispatchDecision.newBuilder().setEventId("e1").setOccurredAt(Instant.EPOCH)
-                .setOrderId("o1").setCausationEventId("t1").setOutcome(DispatchDecisionOutcome.TIMED_OUT)
-                .setReason("DISPATCH_TIMEOUT").build();
+    void anUnknownOutcomeIsTheDefaultSoAReaderFailsClosed() {
+        Schema outcome = DispatchDecision.getClassSchema().getField("outcome").schema();
+        DispatchDecision defaults = DispatchDecision.newBuilder().setEventId("event").setOccurredAt(Instant.EPOCH)
+                .setOrderId("order").setCausationEventId("cause").build();
 
-        assertThat(timedOut.getMissionId()).isNull();
-        assertThat(timedOut.getRobotId()).isNull();
+        assertThat(outcome.getEnumDefault()).isEqualTo(DispatchDecisionOutcome.UNKNOWN.name());
+        assertThat(defaults.getOutcome()).isEqualTo(DispatchDecisionOutcome.UNKNOWN);
+        assertThat(defaults.getMissionId()).isNull();
+        assertThat(defaults.getRobotId()).isNull();
+        assertThat(defaults.getReason()).isNull();
     }
 }

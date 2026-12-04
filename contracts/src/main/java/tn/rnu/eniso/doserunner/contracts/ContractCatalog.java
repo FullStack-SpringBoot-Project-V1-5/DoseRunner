@@ -28,8 +28,8 @@ public final class ContractCatalog {
             PickupConfirmed.class,
             DeliveryConfirmed.class,
             DispatchTimedOut.class,
-            MissionAborted.class,
-            DispatchDecision.class);
+            DispatchDecision.class,
+            MissionAborted.class);
 
     public static final List<Class<? extends SpecificRecord>> ROBOT = List.of(
             MissionCommand.class,

@@ -16,7 +16,7 @@ public final class RobotLinkExample {
                 System.out.println("Received " + delivery.command().getMissionId() + " for " + args[1]);
                 if (!delivery.command().getWaypoints().isEmpty()) {
                     GridPoint last = delivery.command().getWaypoints().get(delivery.command().getWaypoints().size() - 1);
-                    link.publishTelemetry(new RobotTelemetry(args[1], last.getX(), last.getY(), 100), delivery);
+                    link.publishTelemetry(RobotTelemetry.newBuilder().setRobotId(args[1]).setX(last.getX()).setY(last.getY()).setBattery(100).build(), delivery);
                 }
                 link.acknowledge(delivery);
             } catch (Exception error) {

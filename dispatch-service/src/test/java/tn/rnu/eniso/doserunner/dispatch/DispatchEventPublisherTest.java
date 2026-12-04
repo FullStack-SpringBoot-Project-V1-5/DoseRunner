@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class DispatchEventPublisherTest {
-    @Test void failureOnSecondSendRollsBackTheWholeJmsTransaction() throws Exception {
+    @Test void failedCommandSendRollsBackWithoutRepublishingAssignment() throws Exception {
         var codec=AvroMessageCodec.forContracts();
         var template=mock(JmsTemplate.class); var session=mock(Session.class);
         var topic=mock(Topic.class); var queue=mock(Queue.class);
@@ -32,9 +32,9 @@ class DispatchEventPublisherTest {
                 .setOrderId(order.toString()).setRobotId("R-01").setMissionId(mission.toString()).setEtaSeconds(0).setPath(List.of()).build();
         var command=MissionCommand.newBuilder().setMissionId(mission.toString()).setOrderId(order.toString()).setRobotId("R-01")
                 .setSeq(1).setWaypoints(List.of()).setCompartmentCode("C1").setIssuedAt(Instant.now()).build();
-        var publication=new Publication(1,mission,order,"R-01","trace",codec.encode(assigned),codec.encode(command));
+        var publication=new Publication(1,mission,order,"R-01","trace",codec.encode(assigned),codec.encode(command),"command");
         assertThatThrownBy(() -> new DispatchEventPublisher(template,codec,new AvroJmsMessages(codec)).publish(publication))
                 .hasMessageContaining("synthetic second-send failure");
-        verify(first).send(any(Message.class)); verify(session).rollback(); verify(session,never()).commit();
+        verify(first,never()).send(any(Message.class)); verify(session).rollback(); verify(session,never()).commit();
     }
 }

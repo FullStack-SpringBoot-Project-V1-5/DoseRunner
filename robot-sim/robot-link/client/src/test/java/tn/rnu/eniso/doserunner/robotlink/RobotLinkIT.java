@@ -73,10 +73,10 @@ class RobotLinkIT {
             assertEquals(first,d1.command());assertEquals(other,d2.command());
             assertThrows(java.lang.IllegalStateException.class,()->r1.receive(1));
             assertThrows(IllegalArgumentException.class,()->r1.acknowledge(d2));
-            r1.publishTelemetry(new RobotTelemetry("R-01",1,0,99),d1);
+            r1.publishTelemetry(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build(),d1);
             Message raw=telemetry.receive(5000);assertInstanceOf(BytesMessage.class,raw);assertEquals(DeliveryMode.PERSISTENT,raw.getJMSDeliveryMode());
             BytesMessage bytes=(BytesMessage)raw;byte[] body=new byte[(int)bytes.getBodyLength()];bytes.readBytes(body);
-            assertEquals(new RobotTelemetry("R-01",1,0,99),RobotTelemetry.fromByteBuffer(ByteBuffer.wrap(body)));
+            assertEquals(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build(),RobotTelemetry.fromByteBuffer(ByteBuffer.wrap(body)));
             assertEquals("RobotTelemetry",raw.getStringProperty(MessageHeaders.EVENT_TYPE));
             assertEquals("R-01",raw.getStringProperty(MessageHeaders.ROBOT_ID));assertEquals(first.getOrderId(),raw.getStringProperty(MessageHeaders.ORDER_ID));
             assertEquals("c007-trace",raw.getStringProperty(MessageHeaders.TRACE_ID));assertEquals("c007-correlation",raw.getJMSCorrelationID());
@@ -86,7 +86,7 @@ class RobotLinkIT {
             CommandDelivery next=r1.receive(5000).orElseThrow();assertEquals(second,next.command());r1.acknowledge(next);
             assertTrue(r1.receive(100).isEmpty());assertTrue(r2.receive(100).isEmpty());
             assertThrows(IllegalArgumentException.class,()->r1.acknowledge(d1));
-            assertThrows(IllegalArgumentException.class,()->r1.publishTelemetry(new RobotTelemetry("R-01",0,0,100),d2));
+            assertThrows(IllegalArgumentException.class,()->r1.publishTelemetry(RobotTelemetry.newBuilder().setRobotId("R-01").setX(0).setY(0).setBattery(100).build(),d2));
         }
     }
     @Test void closeRollsBackUnacknowledgedDelivery() throws Exception {
@@ -162,9 +162,9 @@ class RobotLinkIT {
         String robot="BAT"+Math.abs(battery);send(command(robot,1));
         try(RobotLink link=link(robot)) {
             CommandDelivery delivery=link.receive(5000).orElseThrow();
-            assertThrows(IllegalArgumentException.class,()->link.publishTelemetry(new RobotTelemetry(robot,1,0,battery),delivery));
-            assertThrows(IllegalArgumentException.class,()->link.publishTelemetry(new RobotTelemetry("WRONG",1,0,50),delivery));
-            assertThrows(IllegalArgumentException.class,()->link.publishTelemetry(new RobotTelemetry(robot,-1,0,50),delivery));
+            assertThrows(IllegalArgumentException.class,()->link.publishTelemetry(RobotTelemetry.newBuilder().setRobotId(robot).setX(1).setY(0).setBattery(battery).build(),delivery));
+            assertThrows(IllegalArgumentException.class,()->link.publishTelemetry(RobotTelemetry.newBuilder().setRobotId("WRONG").setX(1).setY(0).setBattery(50).build(),delivery));
+            assertThrows(IllegalArgumentException.class,()->link.publishTelemetry(RobotTelemetry.newBuilder().setRobotId(robot).setX(-1).setY(0).setBattery(50).build(),delivery));
             link.rollback(delivery);CommandDelivery replay=link.receive(5000).orElseThrow();assertEquals(2,replay.deliveryCount());link.acknowledge(replay);
         }
     }
@@ -219,6 +219,8 @@ class RobotLinkIT {
 
     private void verifyJava11(String brokerUrl) throws Exception {
         Path probe=TARGET.resolve("java11-probe");Files.createDirectories(probe);
+        Files.copy(ROOT.resolve("robot-sim/src/test/resources/telemetry-v2.avsc"),
+                probe.resolve("telemetry-v2.avsc"), StandardCopyOption.REPLACE_EXISTING);
         List<Path> jars;
         try(var paths=Files.list(TARGET.resolve("lib"))) { jars=paths.filter(p->p.toString().endsWith(".jar")).toList(); }
         jars=new ArrayList<>(jars);jars.add(TARGET.resolve("robot-link-0.1.0-SNAPSHOT.jar"));
@@ -243,6 +245,7 @@ class RobotLinkIT {
             try(GenericContainer<?> runtime=java11("Java11Probe", brokerUrl)
                     .withCopyFileToContainer(MountableFile.forHostPath(probe),"/handoff/probe")) {
                 runtime.start();assertTrue(runtime.getLogs().contains("JAVA11_LINK_OK"),runtime.getLogs());
+                assertTrue(runtime.getLogs().contains("JAVA11_TELEMETRY_V1_V2_OK"),runtime.getLogs());
                 if (brokerUrl.contains("ha=true")) {
                     assertTrue(runtime.getLogs().contains("JAVA11_HA_SETTINGS_OK"), runtime.getLogs());
                     assertTrue(runtime.getLogs().contains("artemis-jakarta-client-2.38.0.jar"), runtime.getLogs());
@@ -251,7 +254,7 @@ class RobotLinkIT {
             }
             Message raw=telemetry.receive(5000);assertNotNull(raw);assertEquals(DeliveryMode.PERSISTENT,raw.getJMSDeliveryMode());
             BytesMessage bytes=(BytesMessage)raw;byte[] body=new byte[(int)bytes.getBodyLength()];bytes.readBytes(body);
-            assertEquals(new RobotTelemetry("JAVA11",1,0,99),RobotTelemetry.fromByteBuffer(ByteBuffer.wrap(body)));
+            assertEquals(RobotTelemetry.newBuilder().setRobotId("JAVA11").setX(1).setY(0).setBattery(99).build(),RobotTelemetry.fromByteBuffer(ByteBuffer.wrap(body)));
             assertEquals("c007-trace",raw.getStringProperty(MessageHeaders.TRACE_ID));assertEquals("c007-correlation",raw.getJMSCorrelationID());
         }
     }
@@ -278,7 +281,7 @@ class RobotLinkIT {
             }
             Message raw=telemetry.receive(5000);assertInstanceOf(BytesMessage.class,raw);assertEquals(DeliveryMode.PERSISTENT,raw.getJMSDeliveryMode());
             BytesMessage bytes=(BytesMessage)raw;byte[] body=new byte[(int)bytes.getBodyLength()];bytes.readBytes(body);
-            assertEquals(new RobotTelemetry("EXAMPLE",1,0,100),RobotTelemetry.fromByteBuffer(ByteBuffer.wrap(body)));
+            assertEquals(RobotTelemetry.newBuilder().setRobotId("EXAMPLE").setX(1).setY(0).setBattery(100).build(),RobotTelemetry.fromByteBuffer(ByteBuffer.wrap(body)));
             assertEquals(command.getOrderId(),raw.getStringProperty(MessageHeaders.ORDER_ID));
             assertEquals("c007-trace",raw.getStringProperty(MessageHeaders.TRACE_ID));assertEquals("c007-correlation",raw.getJMSCorrelationID());
             try(RobotLink link=link("EXAMPLE")) { assertTrue(link.receive(200).isEmpty()); }
