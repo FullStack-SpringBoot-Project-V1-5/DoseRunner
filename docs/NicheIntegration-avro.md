@@ -247,13 +247,12 @@ same as the blueprint asks.
 | `OrderEtaIT` (3) | dispatch unreachable → fallback message and breaker `OPEN` on `/actuator/circuitbreakers` |
 | `RobotTelemetryEvolutionTest` (6), `SchemaCompatibilityGateTest` (6) | v1 / v2 both ways, breaking v3 rejected, the CI gate |
 
-### 10.4 Open points (other owners)
-- The production `RobotTelemetry.avsc` stays v1 for now: switching it to v2 removes the 4-argument constructor still
-  used by dispatch-service tests and robot-link (`RobotLinkExample`, `RobotLinkIT`). Owners: Gueddes, Knani.
-- Compose: dispatch's gRPC server binds `127.0.0.1` by default. For I4 on the stack, dispatch needs
-  `DISPATCH_GRPC_ADDRESS=0.0.0.0` and order-service `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service`. Owner: deploy.
-- A robot assigned after the dispatch timeout still moves while the order stays `MANUAL_DELIVERY`. Dispatch should
-  cancel that mission when it sees the timeout. Owner: Gueddes.
+### 10.4 Points settled with the merge of `artemis/week2` (825dc94)
+- Telemetry: every producer and test now uses the `RobotTelemetry` builder; production stays **v1** on purpose
+  (v2 is proven by `RobotTelemetryEvolutionTest`, promoting it is a separate decision).
+- Compose: `DISPATCH_GRPC_ADDRESS=0.0.0.0` on dispatch and `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service` on
+  order-service are in `docker-compose.yml`, so I4 works on the stack.
+- A robot selected after the timeout no longer moves: dispatch waits for the order-service decision (§10.5).
 
 ### 10.5 Initial-dispatch arbitration (`DispatchDecision`, agreed with dispatch on PR #17)
 order-service is the authority on who wins between the first robot assignment and the dispatch timeout. Dispatch
@@ -275,17 +274,27 @@ Rule: **the first eligible order-service transaction that commits wins**. The or
 | Assignment after the timeout won | state and stock kept, `REJECTED` / `DISPATCH_TIMEOUT` for that candidate |
 | Timeout after the acceptance won | no-op, no reply |
 | Another candidate after the acceptance | `REJECTED` / `OTHER_ASSIGNMENT_ACCEPTED` |
-| The accepted candidate again (same mission and robot) | the original `ACCEPTED` is published again, also after pickup |
+| The accepted mission again under a new `eventId`, identical content | the original `ACCEPTED` is published again, also after pickup |
+| The accepted mission again under a new `eventId`, other robot, ETA, path or `occurredAt` | refused (DLQ), acceptance, winner and stock unchanged |
 | Assignment before validation | retried by redelivery |
 | Same `eventId` with another payload | refused (DLQ), nothing changes |
 | A timeout that is not the scheduled one (other id or deadline) | refused (DLQ) |
+| `eventType` / `orderId` headers missing or not matching the Avro body | refused by the listener before any write (DLQ) |
+| `missionId` that is not a canonical UUID | refused (DLQ) |
+
+Two fingerprints are kept for an accepted assignment (`V6__accepted_assignment_identity.sql`): the full payload hash
+(inbox identity, contains the `eventId`) and a **semantic** hash of the same record with only `eventId` blanked. A
+replay of the accepted mission under a new `eventId` reuses the acceptance only if its semantic hash is identical;
+otherwise it fails closed. A winner recorded before V6 has no semantic hash, so a fresh replay of it cannot be proven
+equivalent and is refused.
 
 Replies are published by `DispatchDecisionRelay` from the outbox with the broker duplicate id
 `order:dispatch-decision:<eventId>`; the JMS send commits before the row is marked sent, so a lost marker resends the
-same bytes and the broker drops the copy. Tests: `DispatchArbitrationBOTest` (10), `DispatchArbitrationIT` (8:
-acceptance first, timeout first, other candidate and replay after pickup, duplicates and tampered payload, forged
-timeout, rollback of everything on a failed write, broker failure and lost sent marker, assignment and timeout racing
-on **two application instances** with exactly one winner per order).
+same bytes and the broker drops the copy. Tests: `DispatchArbitrationBOTest` (13), `SagaEventListenerTest` (15),
+`DispatchArbitrationIT` (10: acceptance first, timeout first, other candidate and equivalent replay after pickup,
+conflicting fresh replays, duplicates and tampered payload, forged timeout, header/body mismatches through the broker
+to the DLQ, rollback of everything on a failed write, broker failure and lost sent marker, assignment and timeout
+racing on **two application instances** with exactly one winner per order).
 
 Out of scope here (C020/C021): replacement missions after an abort. After an abort before pickup the order goes back to
 `VALIDATED`, a new candidate is rejected (`OTHER_ASSIGNMENT_ACCEPTED`) and the scheduled timeout moves the order to
