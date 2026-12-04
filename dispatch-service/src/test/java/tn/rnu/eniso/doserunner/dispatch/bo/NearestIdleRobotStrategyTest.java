@@ -22,9 +22,18 @@ class NearestIdleRobotStrategyTest {
     void serviceLoaderDiscoversAndExecutesV1WithoutSpring() {
         List<DispatchStrategy> providers = ServiceLoader.load(DispatchStrategy.class).stream()
                 .map(ServiceLoader.Provider::get).toList();
-        assertThat(providers).extracting(Object::getClass).containsExactly(NearestIdleRobotStrategy.class);
+        assertThat(providers).extracting(provider -> provider.getClass().getName()).containsExactlyInAnyOrder(
+                NearestIdleRobotStrategy.class.getName(), "tn.rnu.eniso.doserunner.dispatch.strategy.v2.LoadAwareStrategy");
         RobotCandidate robot = robot("R-01", 0, 0, 20, RobotStatus.IDLE);
-        assertThat(providers.getFirst().select(List.of(robot), 0, 0)).contains(robot);
+        assertThat(providers.stream().filter(p -> p instanceof NearestIdleRobotStrategy).findFirst().orElseThrow()
+                .select(List.of(robot), 0, 0)).contains(robot);
+    }
+
+    @Test void defaultWorkloadOverloadPreservesV1PolicyAndDoesNotRequireCounts() {
+        var r = robot("R", 0, 0, 20, RobotStatus.IDLE);
+        assertThat(strategy.requiresWorkload()).isFalse();
+        assertThat(strategy.select(List.of(r), 0, 0, java.util.Map.of())).contains(r);
+        assertThat(strategy.select(List.of(r), 0, 0, java.util.Map.of("R", 99L))).contains(r);
     }
 
     @Test

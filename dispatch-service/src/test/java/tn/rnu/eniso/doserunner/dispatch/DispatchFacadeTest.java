@@ -19,7 +19,7 @@ class DispatchFacadeTest {
     final RobotRepository robots = mock(RobotRepository.class);
     final MissionRepository missions = mock(MissionRepository.class);
     final EntityManager entityManager = mock(EntityManager.class);
-    final DispatchFacade facade = new DispatchFacade(robots, missions, new NearestIdleRobotStrategy(), entityManager);
+    final DispatchFacade facade = new DispatchFacade(robots, missions, new NearestIdleRobotStrategy(), entityManager, mock(ReservationStore.class), java.time.Clock.systemUTC(), null, null, null);
     final UUID orderId = UUID.randomUUID();
     final Robot robot = new Robot("R", 0, 0, 100, RobotStatus.IDLE);
 
@@ -42,6 +42,7 @@ class DispatchFacadeTest {
         order.verify(entityManager).refresh(robot);
         order.verify(missions).findByOrderId(orderId);
         order.verify(missions).save(assigned);
+        verify(missions, never()).outstandingCounts();
     }
 
     @Test

@@ -1,0 +1,95 @@
+# Opt-in override; use WITH docker-compose.yml and a separate project name.
+# Requires Compose >= 2.24.4 for !override / !reset.
+name: doserunner-ha
+
+x-ha-env: &ha-env
+  ARTEMIS_USER: ${ARTEMIS_USER:-artemis}
+  ARTEMIS_PASSWORD: ${ARTEMIS_PASSWORD:-artemis}
+  ARTEMIS_CLUSTER_PASSWORD: ${ARTEMIS_CLUSTER_PASSWORD:?Set a separate 16..128 character cluster secret}
+  ANONYMOUS_LOGIN: "false"
+
+x-ha-client: &ha-client
+  SPRING_ARTEMIS_BROKER_URL: (tcp://artemis:61616,tcp://artemis-backup:61616)?ha=true&reconnectAttempts=-1&initialConnectAttempts=0&callTimeout=2000
+
+x-ha-ready: &ha-ready
+  artemis:
+    condition: service_healthy
+  artemis-backup:
+    condition: service_healthy
+
+services:
+  artemis:
+    entrypoint: ["/bin/bash", "/opt/doserunner/start-ha-broker.sh"]
+    environment:
+      <<: *ha-env
+      ARTEMIS_HA_ROLE: primary
+    volumes: !override
+      - artemis-primary-data:/var/lib/artemis-instance
+      - ../artemis:/opt/doserunner:ro
+    ports: !override
+      - "127.0.0.1:${ARTEMIS_HA_PRIMARY_PORT:-62616}:61616"
+      - "127.0.0.1:${ARTEMIS_HA_PRIMARY_CONSOLE:-8261}:8161"
+    healthcheck:
+      test: ["CMD", "/bin/bash", "/opt/doserunner/health-ha.sh"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 10s
+
+  artemis-backup:
+    image: apache/activemq-artemis:2.44.0
+    entrypoint: ["/bin/bash", "/opt/doserunner/start-ha-broker.sh"]
+    command: ["run"]
+    restart: unless-stopped
+    environment:
+      <<: *ha-env
+      ARTEMIS_HA_ROLE: backup
+    depends_on:
+      artemis:
+        condition: service_healthy
+    volumes:
+      - artemis-backup-data:/var/lib/artemis-instance
+      - ../artemis:/opt/doserunner:ro
+    ports:
+      - "127.0.0.1:${ARTEMIS_HA_BACKUP_PORT:-62617}:61616"
+      - "127.0.0.1:${ARTEMIS_HA_BACKUP_CONSOLE:-8262}:8161"
+    healthcheck:
+      test: ["CMD", "/bin/bash", "/opt/doserunner/health-ha.sh"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+      start_period: 10s
+
+  # Applications are opt-in too; no host ports collide with the development stack.
+  postgres:
+    profiles: [applications]
+    ports: !reset []
+  identity-service:
+    profiles: [applications]
+    ports: !reset []
+    environment: *ha-client
+    depends_on: *ha-ready
+  order-service:
+    profiles: [applications]
+    ports: !reset []
+    environment: *ha-client
+    depends_on: *ha-ready
+  custody-service:
+    profiles: [applications]
+    ports: !reset []
+    environment: *ha-client
+    depends_on: *ha-ready
+  dispatch-service:
+    profiles: [applications]
+    ports: !reset []
+    environment: *ha-client
+    depends_on: *ha-ready
+  robot-sim:
+    profiles: [applications]
+    ports: !reset []
+    environment: *ha-client
+    depends_on: *ha-ready
+
+volumes:
+  artemis-primary-data:
+  artemis-backup-data:

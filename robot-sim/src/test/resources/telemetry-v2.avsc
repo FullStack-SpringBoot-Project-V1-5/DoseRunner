@@ -1,0 +1,22 @@
+{
+  "type": "record",
+  "name": "RobotTelemetry",
+  "namespace": "tn.rnu.eniso.doserunner.contracts.robot",
+  "fields": [
+    { "name": "robotId", "type": "string" },
+    { "name": "x", "type": "int" },
+    { "name": "y", "type": "int" },
+    { "name": "battery", "type": "int" },
+    {
+      "name": "status",
+      "type": {
+        "type": "enum",
+        "name": "RobotStatus",
+        "symbols": ["UNKNOWN", "IDLE", "BUSY", "CHARGING", "FAULT"],
+        "default": "UNKNOWN"
+      },
+      "default": "UNKNOWN"
+    },
+    { "name": "temperatureC", "type": ["null", "double"], "default": null }
+  ]
+}

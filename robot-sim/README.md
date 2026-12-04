@@ -86,7 +86,7 @@ rtk proxy java -jar robot-sim/target/robot-sim-0.1.0-SNAPSHOT.jar
 ```
 
 External Artemis settings: `SPRING_ARTEMIS_BROKER_URL` (default
-`tcp://localhost:61616?callTimeout=2000&reconnectAttempts=0`), `SPRING_ARTEMIS_USER`
+`tcp://localhost:61616?callTimeout=2000&ha=true&reconnectAttempts=-1&initialConnectAttempts=0`), `SPRING_ARTEMIS_USER`
 and `SPRING_ARTEMIS_PASSWORD` (local defaults artemis/artemis). Existing broker
 credentials remain authoritative. `SIM_PHARMACY_X/Y` must match dispatch pharmacy
 configuration. `SERVER_PORT` defaults to 8085. Compose forwards the pharmacy values
@@ -102,6 +102,11 @@ Health: `/actuator/health`, `/actuator/health/liveness`,
 For isolated HTTP smoke tests only, disable `sim.listener-enabled`,
 `sim.scheduling-enabled`, and the JMS health indicator. Normal runtime requires
 external Artemis. No public command/state management API was added.
+
+C018 adds an isolated, opt-in replicated pair and HA client URL. See
+[Artemis HA](../docs/C018_ARTEMIS_HA.md) for synchronization readiness,
+container-network endpoints and transaction/restart limitations. The default
+single-broker Compose deployment is preserved; mission failover is C019.
 
 ## Verification
 

@@ -1,5 +1,19 @@
 # Dispatch service
 
+## Initial dispatch acceptance gate
+
+Current Week 2 flow: reserve a robot and stage immutable assignment/command bytes;
+publish RobotAssigned; wait for order-service's durable DispatchDecision; publish
+MissionCommand only after matching ACCEPTED. Timeout/rejection suppresses an
+unaccepted command and releases only that reservation. Raw scheduled timeout
+events never authorize release. Legacy outbox rows require operator reconciliation.
+
+See [the protocol](../docs/C014_C005_ASSIGNMENT_ACCEPTANCE_PROTOCOL.md) for schema,
+transactions, migration/rollout and owner boundaries. Historical C005 paired-send
+descriptions below describe the original implementation; the approved acceptance
+gate supersedes simultaneous assignment/command publication. Stable bytes/IDs,
+independent retries and the separate DB/JMS commit boundary remain.
+
 ## Listener reliability and architecture tests — C009
 
 With Java 25, the Maven environment below and Docker access, run:
@@ -282,6 +296,9 @@ exceptions roll back for the broker's configured three deliveries then DLQ.
 
 - Pharmacy is configurable, default `(0,0)`. `RoutePlanner` is replaceable;
   `ManhattanRoutePlanner` walks X first, then Y without obstacle assumptions.
+  C016's [floor loader and inactive native adapter](../docs/C016_NATIVE_ROUTING.md)
+  are prepared; native routing is not enabled until Chouket's real FFM binding
+  and integration verification are available.
 - RobotAssigned.path includes both endpoints. MissionCommand.waypoints omits
   the pharmacy; identical endpoints mean singleton path, empty waypoints, ETA 0.
   ETA counts grid movements at one cell/second. Robot-to-pharmacy travel is excluded.
@@ -397,3 +414,33 @@ PostgreSQL/Artemis containers and the project broker fixture.
 
 C006 movement/execution deduplication and C009 broader fault/architecture coverage
 remain separate. No hosted CI, live queue update, ROS integration or HA is claimed.
+
+
+## C015 — FleetService gRPC
+
+The Avro GetEta/ReserveRobot server defaults to `127.0.0.1:9090`; configure
+`DISPATCH_GRPC_ENABLED`, `DISPATCH_GRPC_ADDRESS` and `DISPATCH_GRPC_PORT`.
+Reservations are durable expiring holds; only OrderValidated creates missions
+and outgoing commands. See [C015 behavior, configuration and limitations](../docs/C015_FLEET_GRPC.md).
+Plaintext has no gRPC caller authentication; use trusted networking. Joint I4
+with Chbel remains pending.
+
+
+## Partial C017 — LoadAwareStrategy v2 plugin and environment-based selection
+
+`DISPATCH_STRATEGY=v1|v2` selects a ServiceLoader provider at startup; unset defaults
+to v1. Blank/unknown values or a missing selected provider fail startup. V1 keeps
+its nearest-IDLE/battery >=20/ID tie policy and makes no workload query.
+
+The separately packaged `dispatch-strategy-v2` JAR ships under `BOOT-INF/lib`. It
+uses the Java-only `dispatch-strategy-spi` module, whose existing public class names
+and candidate record shape are preserved. V2 requires IDLE, battery >=20 and zero
+actual database ASSIGNED missions, then minimizes normalized distance/battery
+score with fixed 60/40 weights and lexicographic ID ties. Holds, transaction/lock
+order, C005 committed publications and C015 immutable reservation replies retain
+their existing semantics. No mission queue or BUSY assignment is introduced.
+
+**C017 remains partial/in_progress:** outstanding assignments are an eligibility
+guard, not waiting queue depth. True queue-sensitive ranking remains outstanding;
+no completion feedback or automatic BUSY release is added. See
+[the implementation, approved decisions and verification](../docs/C017_LOAD_AWARE_STRATEGY.md).
