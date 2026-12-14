@@ -1,5 +1,205 @@
 # C020 — Robot-sim breakdown and MissionAborted event publication
 
+## 2026-12-14 — Shutdown review follow-up; in_progress
+
+The independent complete-C020 review requested changes for one Medium finding:
+an interrupted active abort send could fall through to the waiting send after
+shutdown began. Review: `/tmp/c020-independent-review.md`.
+
+SimulationFleet now checks `closed` and the current thread's interrupt flag at
+each abort iteration and again after preparing bytes, before publishing. It
+stops further attempts on shutdown/interruption, retains pending facts, and
+preserves the existing failure/backoff handling. An ordinary active-send failure
+still permits the waiting send; only the failed active event is retried.
+
+New regressions exercise real scheduled shutdown while the active abort is
+blocked, both with the publisher restoring the interrupt flag and clearing it;
+close completes and no waiting publication/preparation starts. A separate
+interruption-only case preserves the flag and later retries both events. The
+ordinary-failure case checks active/waiting/active send order and no waiting retry.
+
+Fresh focused clean verification passed **49 tests = 41 Surefire + 8 Failsafe**,
+zero failures/errors/skips, five selected simulator suites. This selection is
+SimulationFleetTest, RobotBreakdownTest, MissionAbortedPublicationTest (8 cases),
+RobotSimulationIT and RobotBreakdownIT; it differs from the earlier 49-test
+selection below. Evidence: `/tmp/c020-shutdown-fix/focused-final.log`,
+`focused-counts.json`, `focused-reports/`.
+
+Fresh full clean Java25.0.4 / Maven3.9.16 verification passed **555 tests =
+408 Surefire + 147 Failsafe**, 77 fresh XML suites, all12 reactor entries,
+zero failures/errors/skips. Finished2026-12-14T14:39:20+01:00 in6m40s with the
+documented Nix libsodium override and real native/DB/broker/HA suites.
+Evidence: `/tmp/c020-shutdown-fix/full-verify.log`, `full-counts.json`,
+`full-reports/`. Focused tests overlap this total. Reproduce the focused run:
+
+```sh
+rtk proxy env JAVA_HOME=/run/current-system/sw/lib/openjdk \
+  MAVEN_USER_HOME=/tmp/doserunner-maven \
+  repowise distill ./mvnw -B -ntp \
+  -Dmaven.repo.local=/tmp/doserunner-maven/repository -pl robot-sim -am \
+  -Dtest=SimulationFleetTest,RobotBreakdownTest,MissionAbortedPublicationTest \
+  -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dit.test=RobotSimulationIT,RobotBreakdownIT clean verify
+```
+
+The full command is the Java25/libsodium `clean verify` recipe below, executed
+through `repowise distill`. `git diff --check` and the new test file whitespace
+check are clean; final source/Git preservation and re-review hashes are retained
+in `/tmp/c020-shutdown-fix/{preservation.json,manifest.json}`.
+
+Initial restricted attempts could not initialize Mockito's JVM attachment;
+an overlapping retry also lost a temporary Surefire booter. Both stopped before
+the successful single clean run with required JVM/Docker access. These failures
+are retained under `/tmp/c020-shutdown-fix/` and are not passing evidence.
+
+**C020 remains in_progress pending focused independent re-review.** Producer
+approval stays confirmed. The earlier manual and pinned-Chbel saga results below
+are retained pre-fix evidence, not reruns or byte-for-byte proof for the changed
+SimulationFleet class. No contract, teammate code, PR18 or C021 changes; no Git
+publication. Process restart can still lose memory-only pending abort state.
+
+## 2026-12-14 — Resumed publication scope
+
+**Producer authorization confirmed by Wassim in this session:** shared approval
+permits robot-sim as an additional MissionAborted producer using the unchanged
+schema. This supersedes historical pending-approval statements below. The
+confirmation is user-reported team agreement, not a newly submitted GitHub review.
+Chbel's supplied message explicitly expects simulator publication for a joint
+saga check, without replacement. No shared schema/catalog/producer-table edits
+or PR #18 changes are required or made.
+
+The approved partial breakdown implementation is preserved. A concrete
+MissionAbortedPublisher freezes encoded bytes and metadata once per retained
+abort. SimulationFleet retries each pending event independently at 1/2/4/8s,
+capped at 8s indefinitely, measuring delay from failed-send completion with the
+existing monotonic clock. Active is attempted before waiting; ordinary failure of one
+does not prevent the other's attempt. Disabled robots still retry. Confirmed
+JMS commit or Artemis's explicit ActiveMQDuplicateIdException retires the event;
+other exceptions remain pending. This follows the existing dispatch publisher's
+duplicate acknowledgement rule. Each send is its own persistent transaction,
+so a duplicate active event cannot roll back a new waiting event.
+
+Stable application metadata: eventType=MissionAborted, orderId, robotId, optional
+original traceId, original JMSCorrelationID and
+_AMQ_DUPL_ID=robot-sim:mission-aborted:<eventId>. Body UUID and occurredAt are
+allocated by the approved breakdown code; timestamp-millis is the existing Avro
+precision. JMSMessageID/JMSTimestamp are broker/provider send metadata and can
+change across retries. Replays do not replace original execution metadata.
+
+Limits remain approved: pending facts/encoded bytes/sent markers/disabled state
+are memory only; process restart can lose unsent aborts or replay accepted work.
+No database, repair endpoint, telemetry v2, broker filter, assignment-gate change,
+compensation or C021 reassignment is introduced. Broker duplicate-ID caching is
+finite; consumers still require eventId deduplication. Shutdown interrupts workers
+and does not drain pending publications.
+
+### Pre-fix verification evidence (retained)
+
+- Focused simulator run: 49 tests (41 Surefire + 8 Failsafe), zero failures/errors/skips.
+  Snapshot: `/tmp/c020-20261214-focused/`. A subsequent unrelated-JMS-error
+  regression is included in the full verification below.
+- Real Artemis RobotBreakdownIT: active/waiting persistent Avro aborts with exact
+  IDs/timestamps/body metadata, successful commit followed by lost acknowledgement,
+  stable retry, explicit duplicate-ID acknowledgement and no additional delivery;
+  exact accepted replays, disabled-command deliveries 1/2/3 then DLQ and R-02 movement.
+- Packaged manual demo PASS, 2026-12-14 13:00:33Z–13:02:28Z (114.6s): natural
+  100% initial battery, 96 real one-second cells, 5% healthy then 4% disabled,
+  two persistent aborts with original active/waiting correlation, no cell97 or
+  waiting movement, replay acknowledgements, new disabled command DLQ and another
+  robot moving. `/tmp/c020-20261214-manual-final/` retains telemetry, decoded aborts,
+  commands, simulator/broker logs, result and shutdown. Child JVM140493 stopped
+  (SIGTERM143); disposable broker closed. Runtime snapshot/classpath/JAR hash and
+  driver log: `/tmp/c020-20261214-manual-runtime/`.
+- Automated joint compatibility PASS: 20 tests, zero failures/errors/skips, on
+  unchanged Chbel revision `7c5feef10342e097f6d7118c52372ff4da51bbb8` (PR17).
+  C020SagaIT2 + existing OrderSagaIT8 + DispatchArbitrationIT10. Artifacts:
+  `/tmp/c020-20261214-joint-verified/{result.json,inputs.json,reports/,maven-distilled.log}`.
+  Two pre-pickup active/waiting orders return to VALIDATED with stock reserved;
+  a post-pickup order becomes MANUAL_DELIVERY without restoring consumed stock.
+  Deliberate replay without the broker duplicate header invokes the saga twice
+  but retains exactly one processed_event receipt and no extra decision/stock effect.
+  No replacement is produced. The fixture supplies simulator commands only after
+  Chbel's durable matching ACCEPTED winner exists; simulator facade and real JMS
+  publisher run against his real PostgreSQL/Artemis saga consumer. Reflection
+  loads compiled simulator classes without a new production module dependency.
+  Command listener/dispatch outbox gating are exercised by the separate broker
+  and full-reactor tests; this joint fixture is not a new full-stack deployment.
+  Chbel did not attend a live joint session; this is agent-executed verification
+  against his pinned source, not teammate sign-off or a GitHub review.
+- Full clean Java25.0.4 / Maven3.9.16 verification PASS: **551 tests = 404 Surefire
+  + 147 Failsafe**, 77 fresh XML suites, all12 reactor entries successful, zero
+  failures/errors/skips, 6m32s, finished2026-12-14T14:13:37+01:00. Includes the
+  fourth publication unit test, real libsodium/custody and existing DB/broker/HA
+  tests. `/tmp/c020-20261214-full-verify-final.log`,
+  `/tmp/c020-20261214-full-counts.json`, `/tmp/c020-20261214-full-reports/`.
+  At that pre-fix revision all18 simulator production class files matched the immutable manual/joint runtime
+  snapshot byte-for-byte. Focused/full counts overlap; do not add them.
+- `git diff --check` and new-file whitespace checks pass. Only robot-sim and this
+  runbook have tracked changes; C020-only tracker/progress/handoff are local.
+  All Git refs remain unchanged, index empty, HEAD7e45c2068b97067c34d45327fc066a635922500a.
+  PR18 remains open/head24c9a59/updated2026-12-04T18:58:57Z. No staging, commit,
+  push, PR write/approval or merge. Existing five development service IDs remain;
+  pre-existing dispatch restart loop was left untouched. Snapshot:
+  `/tmp/c020-20261214-review/development-preservation.json`.
+
+### Acceptance criteria — technical evidence before shutdown review
+
+| Tracker criterion | Executed evidence |
+| --- | --- |
+| Battery5 is operational; below5 triggers breakdown | RobotBreakdownTest boundary/final-cell cases and natural-depletion manual demo |
+| Affected mission stops; independent robots work | RobotBreakdownIT and packaged manual no-cell97/no-waiting-motion/R-02 checks |
+| Contract-valid persistent abort; stable identity under replay/uncertain send | MissionAbortedPublicationTest4, real-broker ambiguous commit/duplicate acknowledgement and active/waiting decoding; joint saga duplicate receipt/stock checks |
+| No continued aborted movement; restart/publication limits documented | Immutable disabled snapshots and accepted replay tests; manual demonstration; memory-only limits above and restart test |
+
+C020 previously passed these executed criteria; the subsequent review found the
+shutdown issue described above. Current status is **in_progress**, pending focused
+independent re-review after the fix. The earlier partial-scope approval is not
+approval of the new publisher/retry code. No hosted CI, Java11/ROS verification,
+new manual HA failover, custody ABORT-consumer integration or Chbel-attended
+joint session is claimed. C021 remains pending and reassignment is absent.
+
+Reproduce the focused/full checks with the README commands, Java25.0.4 and wrapper
+Maven3.9.16. The packaged manual driver command in the historical recipe below
+still applies, with success now requiring two persistent MissionAborted events.
+The first full run stopped in unchanged custody tests because the shell did not
+expose the default libsodium.so.23 name. The existing documented Nix library
+loads successfully through SodiumInitCheck (sodium_init()=0); the full rerun uses
+that process-only setting, without any custody/library code change:
+
+```sh
+rtk proxy env JAVA_HOME=/run/current-system/sw/lib/openjdk \
+  MAVEN_USER_HOME=/tmp/doserunner-maven \
+  JAVA_TOOL_OPTIONS=-Ddoserunner.sodium.lib=/nix/store/gaaqqkh7pvr85vh2vdclw8z2m4w1lq8q-libsodium-1.0.20/lib/libsodium.so \
+  ./mvnw -B -ntp -Dmaven.repo.local=/tmp/doserunner-maven/repository clean verify
+```
+
+The initial failed environment run is retained at
+`/tmp/c020-20261214-full-verify.log`; it is not passing evidence.
+For the automated joint check (compile the simulator first):
+
+```sh
+rtk proxy env JAVA_HOME=/run/current-system/sw/lib/openjdk \
+  MAVEN_USER_HOME=/tmp/doserunner-maven \
+  python3 robot-sim/src/test/joint/run-joint.py \
+  --revision 7c5feef10342e097f6d7118c52372ff4da51bbb8 \
+  --evidence /tmp/c020-joint-new
+```
+
+The script refuses an existing evidence directory or a path inside the repository,
+archives the pinned revision without checkout/merge/ref changes, and adds only
+its test fixture to the disposable archive. Chbel production code stays byte-for-byte
+at that revision. `--sim-classes` can point at an immutable current-build copy
+when a separate clean verification is running. All tests use synthetic orders.
+Initial joint fixture mistakes (constructor field order and stock reservation
+expectation) are retained in `/tmp/c020-20261214-joint-1/` and
+`/tmp/c020-20261214-joint-final/`; neither is successful evidence. The final
+`joint-verified` run fixes the fixture only. The broker duplicate exception caught
+by the first integration run was fixed in the publisher using the established
+Artemis-specific acknowledgement rule; no teammate consumer changes were needed.
+
+The older partial-scope approval does not cover this implementation. Stop for
+independent review after full verification; no Git publication is authorized.
+
 2026-12-04. **Independent simulator slice implemented; publication remains blocked
 by pending shared-producer approval. Stop for independent review after validation.**
 

@@ -58,7 +58,7 @@ three total deliveries then routes to DLQ. Exact known replays return successful
 A crash after acceptance/before JMS commit can replay; the live process suppresses
 it, but a restarted process has no such history.
 
-## C020 breakdown slice — publication pending
+## C020 breakdown and MissionAborted publication
 
 The disabled robot retains immutable local records for both affected missions,
 with distinct stable IDs, one breakdown timestamp and each command's original
@@ -68,20 +68,31 @@ previously accepted replays still acknowledge as no-ops; changed payloads reject
 New commands for the disabled robot roll back without changing sequence/history,
 then follow the existing three-delivery/DLQ policy. They are never silently accepted.
 
-These are local failure records exposed by the internal snapshot and logs.
-**The simulator does not publish MissionAborted:** frozen producer ownership is
-dispatch-service and shared-owner approval remains pending. No enable flag or
-dormant publisher bypasses that agreement. Outgoing abort encoding, persistent
-publication and retry acceptance remain incomplete; C020 stays in_progress.
-Approved retry policy and the remaining owner decision are recorded in
+Wassim confirmed shared producer approval on 2026-12-14: robot-sim may additionally
+publish the existing MissionAborted schema for these low-battery failures.
+The frozen schema and producer table are unchanged; this explicit ownership
+exception is recorded in
 [C020 breakdown](../docs/C020_ROBOT_BREAKDOWN.md). The initial assignment-acceptance
 gate, broker filters, telemetry v1 and HA configuration remain unchanged.
 No persisted robot/mission update, compensation or reassignment is implemented.
 
+Each retained abort is encoded once by `MissionAbortedPublisher` and sent as a
+persistent, locally transacted BytesMessage to `doserunner.events`. Retries reuse
+the event UUID, occurrence timestamp (Avro milliseconds), body bytes and original
+eventType/orderId/robotId/traceId/JMSCorrelationID metadata. The stable duplicate
+ID is `robot-sim:mission-aborted:<eventId>`. Broker-assigned JMSMessageID and send
+timestamp may change. Each abort retries independently after 1/2/4/8 seconds,
+capped at 8 indefinitely, even while disabled. Active is attempted before waiting;
+a failed active send does not prevent attempting waiting. Confirmed commit or an
+explicit Artemis duplicate-ID acknowledgement retires only that publication.
+Other exceptions retain the pending event. Broker duplicate detection is finite;
+consumers must still deduplicate eventId. Incoming command acknowledgement is
+independent of outgoing abort sends.
+
 Local failure records, disabled state and all accepted history are lost on restart.
 Restart is not a recovery procedure: acknowledged work or unsent failure facts may
 be lost and old commands can execute again. Shutdown retains failure records for
-inspection in the current process but does not persist or publish them.
+inspection in the current process but does not persist or drain pending sends.
 
 Each movement publishes a persistent Avro BytesMessage to the multicast
 `robot.telemetry` topic. The body has exactly frozen v1 fields robotId, x, y,
@@ -142,10 +153,15 @@ single-broker Compose deployment is preserved; mission failover is C019.
 ```sh
 rtk proxy ./mvnw -B -ntp -Dmaven.repo.local=/tmp/doserunner-maven/repository \
   -pl robot-sim -am \
-  -Dtest=SimulationFleetTest,RobotBreakdownTest,MissionCommandListenerTest,RobotSimApplicationSmokeTest \
+  -Dtest=SimulationFleetTest,RobotBreakdownTest,MissionAbortedPublicationTest,MissionCommandListenerTest,RobotSimApplicationSmokeTest \
   -Dsurefire.failIfNoSpecifiedTests=false -Dit.test=RobotSimulationIT,RobotBreakdownIT verify
 rtk proxy ./mvnw -B -ntp -Dmaven.repo.local=/tmp/doserunner-maven/repository verify
 ```
+
+On this NixOS host, the full reactor also needs the existing native custody
+library setting; use the exact Java25/libsodium command in the
+[C020 runbook](../docs/C020_ROBOT_BREAKDOWN.md). The simulator itself has no native
+library or database requirement.
 
 Deterministic manual-clock tests cover ordering, targeting, battery, queue capacity,
 replays/conflicts, validation, publication failure/backoff, independent/concurrent
@@ -163,7 +179,12 @@ A real-scheduler unit test blocks publication, closes the simulator and checks
 interruption, waiting-mission cancellation and no further movement; transport is
 mocked for that deterministic shutdown test.
 It needs Docker access; it never uses development queues.
-No hosted CI, Compose image execution or cross-service I3 demo is claimed here.
+`RobotBreakdownIT` verifies persistent active/waiting aborts, exact metadata,
+ambiguous successful commit followed by stable retry and broker deduplication,
+replay acknowledgements and three-delivery disabled-command DLQ behavior.
+The packaged manual demo and isolated joint saga verification commands/results
+are documented in [C020 breakdown](../docs/C020_ROBOT_BREAKDOWN.md).
+No hosted CI, new HA failover run or joint session attended by Chbel is implied.
 
 ## Java 11 RobotLink handoff (C007)
 

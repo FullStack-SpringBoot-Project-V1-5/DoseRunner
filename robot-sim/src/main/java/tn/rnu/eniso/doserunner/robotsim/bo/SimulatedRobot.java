@@ -21,7 +21,7 @@ public final class SimulatedRobot {
     private long due;
     private Execution active, waiting;
     private boolean stopped, disabled;
-    // shortcut: local abort records are volatile; agree producer ownership before adding publication/recovery.
+    // shortcut: abort records are volatile; add storage before crash-safe recovery.
     private List<AbortedMission> abortedMissions = List.of();
 
     public SimulatedRobot(String id, int pharmacyX, int pharmacyY) {
@@ -84,7 +84,7 @@ public final class SimulatedRobot {
         abortedMissions = List.copyOf(aborted);
         active = null; waiting = null;
         for (var abort : abortedMissions) org.slf4j.LoggerFactory.getLogger(SimulatedRobot.class).warn(
-                "Local abort {} robot={} mission={} order={} traceId={} correlationId={} detail={}; MissionAborted publication pending producer approval",
+                "Local abort {} robot={} mission={} order={} traceId={} correlationId={} detail={}; MissionAborted pending publication",
                 abort.eventId(), id, abort.execution().command().missionId(), abort.execution().command().orderId(),
                 abort.execution().traceId(), abort.execution().correlationId(), abort.detail());
     }

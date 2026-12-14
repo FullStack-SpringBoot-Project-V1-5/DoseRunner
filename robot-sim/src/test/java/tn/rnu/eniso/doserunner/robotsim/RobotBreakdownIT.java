@@ -1,6 +1,7 @@
 package tn.rnu.eniso.doserunner.robotsim;
 
 import jakarta.jms.*;
+import java.lang.IllegalStateException;
 import java.time.Duration;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +18,8 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.utility.MountableFile;
 import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
+import tn.rnu.eniso.doserunner.contracts.events.*;
+import tn.rnu.eniso.doserunner.robotsim.messaging.MissionAbortedPublisher;
 import tn.rnu.eniso.doserunner.contracts.messaging.*;
 import tn.rnu.eniso.doserunner.contracts.robot.*;
 import tn.rnu.eniso.doserunner.robotsim.facade.SimulationFleet;
@@ -53,6 +56,7 @@ class RobotBreakdownIT {
     @Autowired SimulationFleet fleet;
     @MockitoBean LongSupplier simulationClock;
     @MockitoSpyBean MissionCommandListener listener;
+    @MockitoSpyBean MissionAbortedPublisher abortPublisher;
     final AtomicLong time = new AtomicLong();
 
     static void send(Session session, AvroJmsMessages messages, MissionCommand command, String trace) throws Exception {
@@ -72,6 +76,14 @@ class RobotBreakdownIT {
         var waiting = SimulationFleetTest.command("R-01", 2, new GridPoint(0, 1));
         var unknown = SimulationFleetTest.command("R-01", 3, new GridPoint(1, 0));
         var attempts = new CopyOnWriteArrayList<Integer>();
+        var sends = new CopyOnWriteArrayList<MissionAbortedPublisher.Publication>();
+        doAnswer(call -> {
+            MissionAbortedPublisher.Publication publication = call.getArgument(0);
+            sends.add(publication);
+            call.callRealMethod();
+            if (sends.size() == 1) throw new IllegalStateException("commit succeeded but acknowledgement lost");
+            return null;
+        }).when(abortPublisher).publish(any());
         doAnswer(call -> {
             Message message = call.getArgument(0);
             if (unknown.getOrderId().equals(message.getStringProperty(MessageHeaders.ORDER_ID)))
@@ -88,7 +100,9 @@ class RobotBreakdownIT {
                 send(session, messages, active, "active"); send(session, messages, waiting, "waiting");
                 await().atMost(Duration.ofSeconds(5)).until(() -> fleet.snapshot("R-01").lastAcceptedSeq() == 2);
                 for (int second = 1; second <= 96; second++) {
-                    time.set(TimeUnit.SECONDS.toNanos(second)); fleet.tick("R-01");
+                    time.set(TimeUnit.SECONDS.toNanos(second));
+                    if (second == 96) assertThatThrownBy(() -> fleet.tick("R-01")).hasMessageContaining("acknowledgement lost");
+                    else fleet.tick("R-01");
                     var message = telemetry.receive(2000);
                     assertThat(message).isNotNull();
                     var reading = messages.fromMessage(message, RobotTelemetry.class);
@@ -105,6 +119,26 @@ class RobotBreakdownIT {
                 assertThat(disabled.activeMission()).isNull(); assertThat(disabled.waiting()).isFalse();
                 assertThat(disabled.abortedMissions()).extracting(a -> a.execution().command().missionId())
                         .containsExactly(active.getMissionId(), waiting.getMissionId());
+                for (int i = 0; i < 2; i++) {
+                    var message = aborts.receive(3000);
+                    assertThat(message).isNotNull();
+                    var event = messages.fromMessage(message, MissionAborted.class);
+                    var retained = disabled.abortedMissions().get(i);
+                    assertThat(event.getEventId()).isEqualTo(retained.eventId());
+                    assertThat(event.getOccurredAt().toEpochMilli()).isEqualTo(retained.occurredAt().toEpochMilli());
+                    assertThat(event.getMissionId()).isEqualTo(retained.execution().command().missionId());
+                    assertThat(event.getOrderId()).isEqualTo(retained.execution().command().orderId());
+                    assertThat(event.getRobotId()).isEqualTo("R-01");
+                    assertThat(event.getReason()).isEqualTo(AbortReason.LOW_BATTERY);
+                    assertThat(event.getDetail()).isEqualTo(retained.detail());
+                    assertThat(message.getJMSDeliveryMode()).isEqualTo(DeliveryMode.PERSISTENT);
+                    assertThat(message.getStringProperty(MessageHeaders.EVENT_TYPE)).isEqualTo("MissionAborted");
+                    assertThat(message.getStringProperty(MessageHeaders.ORDER_ID)).isEqualTo(event.getOrderId());
+                    assertThat(message.getStringProperty(MessageHeaders.ROBOT_ID)).isEqualTo("R-01");
+                    assertThat(message.getStringProperty(MessageHeaders.TRACE_ID)).isEqualTo(retained.execution().traceId());
+                    assertThat(message.getJMSCorrelationID()).isEqualTo(retained.execution().correlationId());
+                    assertThat(message.getStringProperty("_AMQ_DUPL_ID")).isEqualTo("robot-sim:mission-aborted:" + event.getEventId());
+                }
                 send(session, messages, active, "replay-active"); send(session, messages, waiting, "replay-waiting");
                 verify(listener, timeout(5000).times(4)).onMessage(any());
                 send(session, messages, unknown, "disabled-new");
@@ -122,7 +156,10 @@ class RobotBreakdownIT {
                 time.addAndGet(TimeUnit.SECONDS.toNanos(1)); fleet.tick("R-02");
                 assertThat(messages.fromMessage(telemetry.receive(2000), RobotTelemetry.class).getRobotId()).isEqualTo("R-02");
                 assertThat(fleet.snapshot("R-02").battery()).isEqualTo(99);
-                assertThat(aborts.receive(500)).as("Simulator must not violate frozen producer ownership").isNull();
+                assertThat(sends).hasSize(3);
+                assertThat(sends.get(2)).isSameAs(sends.get(0));
+                assertThat(sends.get(2).payload()).isEqualTo(sends.get(0).payload());
+                assertThat(aborts.receive(500)).as("Ambiguous commit retry is deduplicated; replays create no new aborts").isNull();
             }
         }
     }

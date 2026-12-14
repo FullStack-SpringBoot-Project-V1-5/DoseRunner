@@ -6,6 +6,7 @@ import java.time.*;
 import java.util.concurrent.TimeUnit;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
+import tn.rnu.eniso.doserunner.contracts.events.*;
 import tn.rnu.eniso.doserunner.contracts.messaging.*;
 import tn.rnu.eniso.doserunner.contracts.robot.RobotTelemetry;
 import static org.assertj.core.api.Assertions.*;
@@ -77,7 +78,28 @@ public final class RobotBreakdownDemo {
                     RobotBreakdownIT.send(session, messages, other, "demo-other");
                     assertThat(messages.fromMessage(telemetry.receive(5000), RobotTelemetry.class).getRobotId()).isEqualTo("R-02");
                     assertThat(telemetry.receive(2000)).as("Disabled robot remains stopped").isNull();
-                    assertThat(aborts.receive(500)).as("No unauthorized MissionAborted publication").isNull();
+                    try (var events = Files.newBufferedWriter(evidence.resolve("aborts.txt"))) {
+                        for (var command : java.util.List.of(active, waiting)) {
+                            var message = aborts.receive(5000);
+                            assertThat(message).isNotNull();
+                            var event = messages.fromMessage(message, MissionAborted.class);
+                            assertThat(event.getMissionId()).isEqualTo(command.getMissionId());
+                            assertThat(event.getOrderId()).isEqualTo(command.getOrderId());
+                            assertThat(event.getRobotId()).isEqualTo("R-01");
+                            assertThat(event.getReason()).isEqualTo(AbortReason.LOW_BATTERY);
+                            assertThat(message.getJMSDeliveryMode()).isEqualTo(DeliveryMode.PERSISTENT);
+                            String trace = command == active ? "demo-active" : "demo-waiting";
+                            assertThat(message.getStringProperty(MessageHeaders.TRACE_ID)).isEqualTo(trace);
+                            assertThat(message.getJMSCorrelationID()).isEqualTo(trace + "-correlation");
+                            assertThat(message.getStringProperty(MessageHeaders.EVENT_TYPE)).isEqualTo("MissionAborted");
+                            assertThat(message.getStringProperty(MessageHeaders.ORDER_ID)).isEqualTo(event.getOrderId());
+                            assertThat(message.getStringProperty(MessageHeaders.ROBOT_ID)).isEqualTo("R-01");
+                            assertThat(message.getStringProperty("_AMQ_DUPL_ID")).isEqualTo("robot-sim:mission-aborted:" + event.getEventId());
+                            events.write(event + " traceId=" + trace + " correlationId=" + message.getJMSCorrelationID() + "\n");
+                            System.out.println("C020 persistent " + event);
+                        }
+                    }
+                    assertThat(aborts.receive(500)).as("Replays produce no additional aborts").isNull();
                     var text = Files.readString(log);
                     assertThat(text.lines().filter(s -> s.contains("Local abort ")).count()).isEqualTo(2);
                     for (var command : java.util.List.of(active, waiting)) {
@@ -86,9 +108,9 @@ public final class RobotBreakdownDemo {
                     }
                     assertThat(text).contains("traceId=demo-replay-active", "traceId=demo-replay-waiting", "MissionCommand replay acknowledged");
                     assertThat(text.lines().filter(s -> s.contains("Robot disabled after low-battery breakdown")).count()).isEqualTo(3);
-                    Files.writeString(evidence.resolve("result.txt"), "PASS partial C020\nstarted=" + started + "\nfinished=" + Instant.now()
-                            + "\nrobotPid=" + simulator.pid() + "\nlastCell=96 battery=4\nactiveAndWaitingLocalAborts=2\nreplaysAcknowledged=true\ndisabledNewCommand=DLQ\notherRobotMovedAfterBreakdown=true\nMissionAbortedPublished=false (shared producer approval pending)\n");
-                    System.out.println("PASS partial C020: disabled at4, two retained local aborts, replay/DLQ and independent movement; no outgoing abort");
+                    Files.writeString(evidence.resolve("result.txt"), "PASS C020\nstarted=" + started + "\nfinished=" + Instant.now()
+                            + "\nrobotPid=" + simulator.pid() + "\nlastCell=96 battery=4\nactiveAndWaitingLocalAborts=2\nreplaysAcknowledged=true\ndisabledNewCommand=DLQ\notherRobotMovedAfterBreakdown=true\nMissionAbortedPublished=2 persistent, original correlation\n");
+                    System.out.println("PASS C020: disabled at4, two persistent correlated aborts, replay/DLQ and independent movement");
                 }
             } finally {
                 if (simulator != null) {

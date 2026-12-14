@@ -12,13 +12,14 @@ import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
 import tn.rnu.eniso.doserunner.robotsim.bo.*;
 import tn.rnu.eniso.doserunner.robotsim.facade.SimulationFleet;
 import tn.rnu.eniso.doserunner.robotsim.messaging.TelemetryPublisher;
+import tn.rnu.eniso.doserunner.robotsim.messaging.MissionAbortedPublisher;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class RobotBreakdownTest {
     final AtomicLong time = new AtomicLong();
     final TelemetryPublisher publisher = mock(TelemetryPublisher.class);
-    final SimulationFleet fleet = new SimulationFleet(publisher, time::get, 0, 0, false);
+    final SimulationFleet fleet = new SimulationFleet(publisher, mock(MissionAbortedPublisher.class), time::get, 0, 0, false);
     @AfterEach void close() { fleet.close(); }
     static GridPoint[] route(int length) {
         var cells = new GridPoint[length];
