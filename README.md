@@ -147,6 +147,67 @@ There is **no write endpoint**: ledger links are created only from Artemis event
 Artemis addresses, queues and message properties are locked: see [deploy/artemis/README.md](deploy/artemis/README.md)
 and [contracts/src/main/avro/README.md](contracts/src/main/avro/README.md).
 
+## Test pyramid
+![Test pyramid: 480 unit, 178 integration, 3 end-to-end](docs/test-pyramid.svg)
+
+Counted on 2026-12-18 from the Surefire (`*Test`) and Failsafe (`*IT`) reports of `./mvnw verify`, skipped tests
+excluded. Integration tests start PostgreSQL and Artemis with Testcontainers and the real `deploy/artemis/broker.xml`.
+
+| Module | Unit | Integration |
+|---|---:|---:|
+| contracts | 43 | 0 |
+| commons / test-support | 22 | 0 |
+| identity-service | 46 | 0 |
+| order-service | 131 | 69 |
+| dispatch-service + dispatch-strategy-v2 | 169 | 102 |
+| custody-service (from CI: needs libsodium) | 33 | 0 |
+| robot-sim | 36 | 7 |
+| **Total** | **480** | **178** |
+
+End to end, against the running stack: `deploy/compose/week1-gate.sh` (login → order → validation → Artemis →
+robot, one traceId), `deploy/istio/verify.sh` (12 mesh checks: mTLS, JWT, AuthorizationPolicy 403s) and the C019
+broker failover probe.
+
+## Avro: schemas, evolution and size
+All messages on Artemis and both gRPC calls are Avro (`contracts/src/main/avro`, frozen at `v0.1-contracts`;
+`DispatchDecision` added with the review of all owners). Details: [docs/NicheIntegration-avro.md](docs/NicheIntegration-avro.md).
+
+| Folder | Schemas | Carried by |
+|---|---|---|
+| `events/` | OrderPlaced, OrderValidated, RobotAssigned, DispatchTimedOut, DispatchDecision, PickupConfirmed, DeliveryConfirmed, MissionAborted | `doserunner.events` (multicast, one queue per service) |
+| `robot/` | MissionCommand, RobotTelemetry | `robot.commands` (anycast), `robot.telemetry` (multicast) |
+| `grpc/` | EtaRequest/EtaReply, ReserveRequest/ReserveReply | `FleetService` on dispatch:9090 (Avro marshaller, no protobuf) |
+| `common/` | OrderRef, RobotRef, Location, GridPoint | embedded in the others |
+
+**Wire format.** Single-object encoding: 2 magic bytes + the 8-byte CRC-64-AVRO fingerprint of the writer schema +
+the binary body. A consumer looks up the writer schema by its fingerprint (`ContractCatalog`) and refuses unknown ones.
+JMS headers `eventType`, `orderId`, `traceId` let Artemis filter without decoding; order-service checks that they
+match the body before any effect.
+
+**Evolution.** Producers and consumers upgrade at different times, so every change must stay backward compatible
+(a new reader reads old data):
+
+- allowed: add a field **with a default**, add an enum symbol with an enum default, widen `int` → `long`, remove a field
+  that had a default;
+- refused: add a field without a default, rename without an alias, narrow a type.
+
+`RobotTelemetryEvolutionTest` proves v1 ↔ v2 in both directions and that a v3 with a field without a default is
+rejected. The CI job **`avro-compat`** runs `SchemaCompatibilityGateTest` on every PR against the `.avsc` of `develop`;
+the branch [`demo/breaking-schema`](../../tree/demo/breaking-schema) adds `RobotTelemetry.floor` without a default and
+fails with `READER_FIELD_MISSING_DEFAULT_VALUE at /fields/4 (floor)`.
+
+**Why Avro rather than JSON** (measured by `RobotTelemetrySizeTest`, one telemetry `R-01 (12,7) 85 %`):
+
+| Encoding | Bytes |
+|---|---|
+| JSON `{"robotId":"R-01","x":12,"y":7,"battery":85}` | **44** |
+| Avro binary body | **9** |
+| Avro single-object (body + 10-byte header, what we send) | **19** |
+
+The body is 5× smaller because field names are never sent: the schema carries them. For 20 robots at one telemetry
+per second that is 22.8 KB/min instead of 53.2 KB/min. The schema also gives a compile-time type, defaults and a
+compatibility check, which JSON does not.
+
 ## Docs
 - [CONTRIBUTING.md](CONTRIBUTING.md) — branches, Conventional Commits, review rules, Definition of Done
 - `docs/adr/` — architecture decision records
