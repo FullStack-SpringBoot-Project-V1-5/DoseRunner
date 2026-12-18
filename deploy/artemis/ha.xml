@@ -1,0 +1,23 @@
+      <cluster-user>doserunner-cluster</cluster-user>
+      <cluster-password>@CLUSTER_PASSWORD@</cluster-password>
+      <connectors>
+         <connector name="primary">tcp://artemis:61616</connector>
+         <connector name="backup">tcp://artemis-backup:61616</connector>
+      </connectors>
+      <cluster-connections>
+         <cluster-connection name="doserunner-ha">
+            <connector-ref>@ROLE@</connector-ref>
+            <message-load-balancing>OFF</message-load-balancing>
+            <static-connectors><connector-ref>@PEER@</connector-ref></static-connectors>
+         </cluster-connection>
+      </cluster-connections>
+      <ha-policy>
+         <replication>
+            <@ROLE@>
+               <group-name>doserunner-ha</group-name>
+               <cluster-name>doserunner-ha</cluster-name>
+               <initial-replication-sync-timeout>30000</initial-replication-sync-timeout>
+               @ROLE_POLICY@
+            </@ROLE@>
+         </replication>
+      </ha-policy>

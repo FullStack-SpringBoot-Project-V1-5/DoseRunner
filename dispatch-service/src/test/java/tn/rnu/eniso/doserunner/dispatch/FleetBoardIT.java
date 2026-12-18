@@ -98,7 +98,7 @@ class FleetBoardIT {
         try (var connection = factory.createConnection(); var session = connection.createSession(Session.SESSION_TRANSACTED);
              var producer = session.createProducer(session.createTopic(Addresses.ROBOT_TELEMETRY))) {
             for (int x : new int[]{1, 1, 2}) {
-                var message = messages.toMessage(session, new RobotTelemetry("R-01", x, 0, 100 - x));
+                var message = messages.toMessage(session, RobotTelemetry.newBuilder().setRobotId("R-01").setX(x).setY(0).setBattery(100 - x).build());
                 message.setStringProperty(MessageHeaders.ROBOT_ID, "R-01");
                 message.setStringProperty(MessageHeaders.TRACE_ID, "fleet-telemetry");
                 producer.send(message, DeliveryMode.PERSISTENT, 4, 0);
@@ -113,12 +113,12 @@ class FleetBoardIT {
     }
 
     @Test void rejectsUnknownRobotAndRollsBackDatabaseFailure() {
-        assertThatThrownBy(() -> telemetry.update(new RobotTelemetry("unknown", 1, 0, 99)))
+        assertThatThrownBy(() -> telemetry.update(RobotTelemetry.newBuilder().setRobotId("unknown").setX(1).setY(0).setBattery(99).build()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown");
         jdbc.execute("CREATE FUNCTION reject_telemetry_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic telemetry failure'; END $$");
         jdbc.execute("CREATE CONSTRAINT TRIGGER reject_telemetry_commit AFTER UPDATE ON robots DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_telemetry_commit()");
         try {
-            assertThatThrownBy(() -> telemetry.update(new RobotTelemetry("R-01", 1, 0, 99)))
+            assertThatThrownBy(() -> telemetry.update(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()))
                     .isInstanceOf(RuntimeException.class).hasStackTraceContaining("synthetic telemetry failure");
             assertThat(jdbc.queryForObject("SELECT x FROM robots WHERE id='R-01'", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT battery FROM robots WHERE id='R-01'", Integer.class)).isEqualTo(100);
@@ -126,7 +126,7 @@ class FleetBoardIT {
             jdbc.execute("DROP TRIGGER reject_telemetry_commit ON robots");
             jdbc.execute("DROP FUNCTION reject_telemetry_commit()");
         }
-        telemetry.update(new RobotTelemetry("R-01", 0, 0, 0));
+        telemetry.update(RobotTelemetry.newBuilder().setRobotId("R-01").setX(0).setY(0).setBattery(0).build());
         assertThat(jdbc.queryForObject("SELECT battery FROM robots WHERE id='R-01'", Integer.class)).isZero();
     }
 
@@ -148,7 +148,7 @@ class FleetBoardIT {
                 String probe = UUID.randomUUID().toString();
                 try (var dlq = session.createConsumer(session.createQueue(Addresses.DLQ), "probeId='" + probe + "'")) {
                     var message = kind == 0 ? session.createTextMessage("invalid telemetry")
-                            : messages.toMessage(session, new RobotTelemetry(kind == 3 ? "unknown" : "R-01", 1, 0, kind == 1 ? 101 : 99));
+                            : messages.toMessage(session, RobotTelemetry.newBuilder().setRobotId(kind == 3 ? "unknown" : "R-01").setX(1).setY(0).setBattery(kind == 1 ? 101 : 99).build());
                     message.setStringProperty("probeId", probe);
                     if (kind == 2) message.setStringProperty(MessageHeaders.ROBOT_ID, "R-02");
                     producer.send(message);

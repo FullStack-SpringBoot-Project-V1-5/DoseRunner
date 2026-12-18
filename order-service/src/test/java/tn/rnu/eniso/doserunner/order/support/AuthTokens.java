@@ -5,11 +5,6 @@ import tn.rnu.eniso.doserunner.testsupport.TestJwt;
 
 import java.time.Duration;
 
-/**
- * Bearer tokens for MockMvc requests, signed by {@link TestJwt} (the test classes import {@code TestJwtConfiguration}
- * through {@link ContainersSupport}). The subject becomes the actor id: {@code nurse("u-nurse-1")} places an order
- * whose {@code nurseId} is {@code u-nurse-1}.
- */
 public final class AuthTokens {
 
     private AuthTokens() {

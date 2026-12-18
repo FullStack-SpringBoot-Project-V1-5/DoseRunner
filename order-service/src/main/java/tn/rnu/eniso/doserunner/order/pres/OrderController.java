@@ -14,9 +14,12 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.support.ServletUriComponentsBuilder;
+import tn.rnu.eniso.doserunner.order.facade.EtaView;
 import tn.rnu.eniso.doserunner.order.facade.OrderFacade;
+import tn.rnu.eniso.doserunner.order.facade.OrderTrackingFacade;
 import tn.rnu.eniso.doserunner.order.facade.OrderView;
 import tn.rnu.eniso.doserunner.order.facade.PageView;
+import tn.rnu.eniso.doserunner.order.facade.SagaFacade;
 import tn.rnu.eniso.doserunner.order.shared.OrderStatus;
 
 import java.net.URI;
@@ -27,10 +30,15 @@ import java.util.UUID;
 public class OrderController {
 
     private final OrderFacade orderFacade;
+    private final OrderTrackingFacade trackingFacade;
+    private final SagaFacade sagaFacade;
     private final CurrentActor currentActor;
 
-    public OrderController(OrderFacade orderFacade, CurrentActor currentActor) {
+    public OrderController(OrderFacade orderFacade, OrderTrackingFacade trackingFacade, SagaFacade sagaFacade,
+                           CurrentActor currentActor) {
         this.orderFacade = orderFacade;
+        this.trackingFacade = trackingFacade;
+        this.sagaFacade = sagaFacade;
         this.currentActor = currentActor;
     }
 
@@ -47,6 +55,19 @@ public class OrderController {
     @PreAuthorize("hasAnyRole('NURSE', 'PHARMACIST', 'AUDITOR')")
     public OrderView get(@PathVariable UUID id) {
         return orderFacade.get(id);
+    }
+
+    @PostMapping("/{id}/delivery")
+    @PreAuthorize("hasRole('NURSE')")
+    public OrderView confirmDelivery(@PathVariable UUID id, @Valid @RequestBody HandoverRequest body,
+                                     HttpServletRequest request) {
+        return sagaFacade.confirmDelivery(id, body.robotId(), currentActor.nurseId(request));
+    }
+
+    @GetMapping("/{id}/eta")
+    @PreAuthorize("hasAnyRole('NURSE', 'PHARMACIST')")
+    public EtaView eta(@PathVariable UUID id) {
+        return trackingFacade.eta(id);
     }
 
     @GetMapping

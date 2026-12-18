@@ -1,0 +1,16 @@
+{
+  "type": "record",
+  "name": "DispatchDecision",
+  "namespace": "tn.rnu.eniso.doserunner.contracts.events",
+  "doc": "Producer: order-service. Durable initial-dispatch arbitration outcome; only matching ACCEPTED authorizes dispatch to publish MissionCommand.",
+  "fields": [
+    { "name": "eventId", "type": "string" },
+    { "name": "occurredAt", "type": { "type": "long", "logicalType": "timestamp-millis" } },
+    { "name": "orderId", "type": "string" },
+    { "name": "causationEventId", "type": "string" },
+    { "name": "outcome", "type": { "type": "enum", "name": "DispatchDecisionOutcome", "symbols": ["UNKNOWN", "ACCEPTED", "TIMED_OUT", "REJECTED"], "default": "UNKNOWN" }, "default": "UNKNOWN" },
+    { "name": "missionId", "type": ["null", "string"], "default": null },
+    { "name": "robotId", "type": ["null", "string"], "default": null },
+    { "name": "reason", "type": ["null", "string"], "default": null }
+  ]
+}
