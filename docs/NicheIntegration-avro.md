@@ -296,6 +296,24 @@ conflicting fresh replays, duplicates and tampered payload, forged timeout, head
 to the DLQ, rollback of everything on a failed write, broker failure and lost sent marker, assignment and timeout
 racing on **two application instances** with exactly one winner per order).
 
-Out of scope here (C020/C021): replacement missions after an abort. After an abort before pickup the order goes back to
-`VALIDATED`, a new candidate is rejected (`OTHER_ASSIGNMENT_ACCEPTED`) and the scheduled timeout moves the order to
-manual delivery without a reply.
+### 10.6 Replacement after a breakdown (C021, order side)
+Policy proposed with dispatch, pending dispatch's implementation: the initial assignment plus **at most two
+replacements**, before pickup only. `V7__dispatch_replacement_attempts.sql` keys the winner (`dispatch_race`) and the
+timeout (`dispatch_timeout_outbox`) by `(order, attempt)`; attempt 0 is the initial dispatch. No schema change.
+
+| Event | Result |
+|---|---|
+| `MissionAborted` of the current mission before pickup, reason `ROBOT_FAULT` / `LOW_BATTERY` / `PATH_BLOCKED`, attempts left | order back to `VALIDATED`, stock kept, attempt marked aborted, next attempt opened with its own `DispatchTimedOut` 120 s later |
+| same with `OPERATOR_CANCEL` / `UNKNOWN`, or the third accepted mission aborted | `MANUAL_DELIVERY`, stock released once |
+| `MissionAborted` after pickup | `MANUAL_DELIVERY`, consumed stock kept |
+| `MissionAborted` of an already aborted mission, or an exact duplicate | ignored |
+| `MissionAborted` naming another robot for the current mission, or headers not matching the body | refused (DLQ) |
+| `RobotAssigned` in the open attempt | first committed candidate `ACCEPTED`, others `REJECTED` / `OTHER_ASSIGNMENT_ACCEPTED` |
+| `RobotAssigned` reusing an aborted mission under a new eventId | refused (DLQ); an exact duplicate still re-sends its original decision |
+| `RobotAssigned` after the limit | `REJECTED` / `REPLACEMENT_LIMIT_REACHED` |
+| `DispatchTimedOut` of a superseded attempt | ignored |
+| `DispatchTimedOut` of the open attempt before any acceptance | `MANUAL_DELIVERY`, stock released once, `TIMED_OUT` reply |
+
+Tests: `DispatchArbitrationBOTest` (27), `SagaEventListenerTest` (16), `DispatchArbitrationIT` (14: two
+replacements then exhaustion, replacement timeout, operator cancel, replacement candidates and the replacement timeout
+racing on two application instances with one winner per attempt).
