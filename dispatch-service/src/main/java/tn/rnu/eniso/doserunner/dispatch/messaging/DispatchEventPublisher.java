@@ -23,10 +23,15 @@ public class DispatchEventPublisher {
         try {
             template.execute((SessionCallback<Void>) session -> {
                 try {
-                    send(session, session.createTopic(Addresses.EVENTS), codec.decode(publication.assigned(), RobotAssigned.class),
-                            publication, "assigned", false);
-                    send(session, session.createQueue(Addresses.ROBOT_COMMANDS), codec.decode(publication.command(), MissionCommand.class),
-                            publication, "command", true);
+                    if (publication.kind().equals("assigned")) {
+                        send(session, session.createTopic(Addresses.EVENTS), codec.decode(publication.assigned(), RobotAssigned.class),
+                                publication, "assigned", false);
+                    } else if (publication.kind().equals("command")) {
+                        send(session, session.createQueue(Addresses.ROBOT_COMMANDS), codec.decode(publication.command(), MissionCommand.class),
+                                publication, "command", true);
+                    } else {
+                        throw new IllegalArgumentException("Unknown publication kind");
+                    }
                     session.commit();
                     return null;
                 } catch (jakarta.jms.JMSException | RuntimeException e) {
@@ -37,9 +42,8 @@ public class DispatchEventPublisher {
         } catch (org.springframework.jms.JmsException error) {
             for (Throwable cause = error; cause != null; cause = cause.getCause()) {
                 if (cause instanceof org.apache.activemq.artemis.api.core.ActiveMQDuplicateIdException) {
-                    // Both stable IDs belong to the same immutable, atomically published pair.
                     org.slf4j.LoggerFactory.getLogger(DispatchEventPublisher.class)
-                            .info("Broker confirmed previously published mission {}", publication.missionId());
+                            .info("Broker confirmed previously published {} for mission {}", publication.kind(), publication.missionId());
                     return;
                 }
             }
@@ -52,7 +56,9 @@ public class DispatchEventPublisher {
         var message = messages.toMessage(session, record);
         message.setStringProperty(MessageHeaders.ORDER_ID, p.orderId().toString());
         message.setStringProperty(MessageHeaders.TRACE_ID, p.traceId());
-        message.setStringProperty("_AMQ_DUPL_ID", "dispatch:" + p.missionId() + ":" + kind);
+        String duplicateId = "dispatch:" + p.missionId() + ":" + kind;
+        if (!command && p.freshProposal()) duplicateId += ":" + ((RobotAssigned)record).getEventId();
+        message.setStringProperty("_AMQ_DUPL_ID", duplicateId);
         if (command) {
             message.setStringProperty(MessageHeaders.ROBOT_ID, p.robotId());
             message.setStringProperty(MessageHeaders.GROUP_ID, p.robotId());

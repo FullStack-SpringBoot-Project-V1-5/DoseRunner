@@ -40,10 +40,12 @@ public class OrderValidatedFacade {
         UUID orderId = uuid(event.getOrderId());
         if (event.getOccurredAt() == null || event.getPharmacistId() == null || event.getPharmacistId().isBlank()
                 || event.getDestination() == null || event.getDestination().getWard() == null
+                || event.getDestination().getPoint() == null
                 || event.getDestination().getWard().isBlank() || traceId == null || traceId.isBlank()) {
             throw new IllegalArgumentException("Missing required event fields");
         }
-        var route = routes.plan(new GridPoint(properties.pharmacyX(), properties.pharmacyY()), event.getDestination().getPoint());
+        if (event.getDestination().getPoint().getX() < 0 || event.getDestination().getPoint().getY() < 0)
+            throw new IllegalArgumentException("Grid coordinates must be nonnegative");
         String hash = hash(codec.encode(event));
         store.lock();
         var previous = store.eventHashes(eventId);
@@ -51,9 +53,23 @@ public class OrderValidatedFacade {
             if (!previous.getFirst().equals(hash)) throw new IllegalArgumentException("Conflicting eventId reuse");
             return;
         }
-        var mission = dispatch.assignMission(orderId, properties.pharmacyX(), properties.pharmacyY())
+        store.recordValidation(orderId, hash(codec.encode(OrderValidated.newBuilder(event).setEventId(orderId.toString()).build())));
+        if (store.outcome(orderId).filter(outcome -> !outcome.outcome().equals("ACCEPTED")).isPresent()) {
+            store.recordEvent(eventId, orderId, hash);
+            return;
+        }
+        store.retainValidation(orderId, codec.encode(event));
+        var mission = dispatch.assignValidated(orderId, event.getDestination(), event.getControlled())
                 .orElseThrow(() -> new IllegalStateException("No eligible robot; retry then DLQ"));
+        stage(event, traceId, mission);
+        store.recordEvent(eventId, orderId, hash);
+    }
+
+    void stage(OrderValidated event, String traceId, tn.rnu.eniso.doserunner.dispatch.dao.Mission mission) {
+        UUID orderId = mission.getOrderId();
         if (!store.hasPublication(mission.getId())) {
+            // Existing publications retain their committed bytes even if routing later changes or fails.
+            var route = routes.plan(new GridPoint(properties.pharmacyX(), properties.pharmacyY()), event.getDestination().getPoint());
             String robotId = mission.getRobot().getId();
             String compartment = properties.compartments().get(robotId);
             if (compartment == null) throw new IllegalStateException("Missing compartment mapping for " + robotId);
@@ -66,9 +82,9 @@ public class OrderValidatedFacade {
                     .setRobotId(robotId).setSeq(sequence).setWaypoints(route.path().subList(1, route.path().size()))
                     .setCompartmentCode(compartment).setIssuedAt(now).build();
             entityManager.flush();
-            store.stage(mission.getId(), orderId, robotId, sequence, traceId, codec.encode(assigned), codec.encode(command));
+            store.stage(mission.getId(), orderId, robotId, sequence, traceId, UUID.fromString(assigned.getEventId()),
+                    codec.encode(assigned), codec.encode(command));
         }
-        store.recordEvent(eventId, orderId, hash);
     }
 
     public static UUID uuid(String value) {

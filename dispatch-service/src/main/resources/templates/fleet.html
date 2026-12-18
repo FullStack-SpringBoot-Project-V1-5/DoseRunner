@@ -24,6 +24,16 @@
 <main>
     <h1>Fleet board</h1>
     <p class="note">Refreshes every 2 seconds. Positions and battery show the latest received readings or seeded values.</p>
+    <section aria-labelledby="dlq-heading">
+        <h2 id="dlq-heading">Dead-letter queue (DLQ)</h2>
+        <p>Status: <strong th:text="${dlq.status}">Waiting for broker query</strong></p>
+        <p>Message count: <strong th:text="${dlq.count != null ? dlq.count : 'Unavailable'}">Unavailable</strong></p>
+        <p>Last error: <span th:text="${dlq.count != null and dlq.count == 0 ? 'None (queue empty)' : 'Unavailable'}">Unavailable</span></p>
+        <p class="note">Source: Artemis queue.DLQ messageCount, sampled in the background.
+            Artemis does not retain consumer exception text; investigate correlated application logs for the error.
+            No messages are consumed or changed.</p>
+        <p class="note">Last query completed (UTC): <span th:text="${dlq.checkedAt != null ? dlq.checkedAt : 'Not yet queried'}"></span></p>
+    </section>
     <h2>Robots</h2>
     <div class="table-scroll" role="region" aria-label="Robot fleet" tabindex="0">
         <table>

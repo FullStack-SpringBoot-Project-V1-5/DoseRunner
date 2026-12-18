@@ -20,7 +20,7 @@ class RobotTelemetryListenerTest {
     final AvroJmsMessages messages = mock(AvroJmsMessages.class);
     final RobotTelemetryFacade facade = mock(RobotTelemetryFacade.class);
     final RobotTelemetryListener listener = new RobotTelemetryListener(messages, facade);
-    final RobotTelemetry telemetry = new RobotTelemetry("R-01", 1, 2, 99);
+    final RobotTelemetry telemetry = RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(2).setBattery(99).build();
 
     @AfterEach void cleanup() { MDC.clear(); }
 

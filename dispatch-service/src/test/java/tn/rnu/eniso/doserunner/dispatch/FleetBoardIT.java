@@ -29,6 +29,7 @@ import tn.rnu.eniso.doserunner.contracts.messaging.AvroJmsMessages;
 import tn.rnu.eniso.doserunner.contracts.messaging.MessageHeaders;
 import tn.rnu.eniso.doserunner.contracts.robot.RobotTelemetry;
 import tn.rnu.eniso.doserunner.dispatch.facade.RobotTelemetryFacade;
+import tn.rnu.eniso.doserunner.dispatch.facade.DlqBoardFacade;
 import static org.assertj.core.api.Assertions.*;
 
 @Testcontainers
@@ -53,6 +54,7 @@ class FleetBoardIT {
     @Autowired AvroJmsMessages messages;
     @Autowired JdbcTemplate jdbc;
     @Autowired RobotTelemetryFacade telemetry;
+    @Autowired DlqBoardFacade dlqBoard;
 
     @BeforeEach void reset() {
         jdbc.update("DELETE FROM missions");
@@ -98,7 +100,7 @@ class FleetBoardIT {
         try (var connection = factory.createConnection(); var session = connection.createSession(Session.SESSION_TRANSACTED);
              var producer = session.createProducer(session.createTopic(Addresses.ROBOT_TELEMETRY))) {
             for (int x : new int[]{1, 1, 2}) {
-                var message = messages.toMessage(session, new RobotTelemetry("R-01", x, 0, 100 - x));
+                var message = messages.toMessage(session, RobotTelemetry.newBuilder().setRobotId("R-01").setX(x).setY(0).setBattery(100 - x).build());
                 message.setStringProperty(MessageHeaders.ROBOT_ID, "R-01");
                 message.setStringProperty(MessageHeaders.TRACE_ID, "fleet-telemetry");
                 producer.send(message, DeliveryMode.PERSISTENT, 4, 0);
@@ -113,12 +115,12 @@ class FleetBoardIT {
     }
 
     @Test void rejectsUnknownRobotAndRollsBackDatabaseFailure() {
-        assertThatThrownBy(() -> telemetry.update(new RobotTelemetry("unknown", 1, 0, 99)))
+        assertThatThrownBy(() -> telemetry.update(RobotTelemetry.newBuilder().setRobotId("unknown").setX(1).setY(0).setBattery(99).build()))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Unknown");
         jdbc.execute("CREATE FUNCTION reject_telemetry_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic telemetry failure'; END $$");
         jdbc.execute("CREATE CONSTRAINT TRIGGER reject_telemetry_commit AFTER UPDATE ON robots DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_telemetry_commit()");
         try {
-            assertThatThrownBy(() -> telemetry.update(new RobotTelemetry("R-01", 1, 0, 99)))
+            assertThatThrownBy(() -> telemetry.update(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()))
                     .isInstanceOf(RuntimeException.class).hasStackTraceContaining("synthetic telemetry failure");
             assertThat(jdbc.queryForObject("SELECT x FROM robots WHERE id='R-01'", Integer.class)).isZero();
             assertThat(jdbc.queryForObject("SELECT battery FROM robots WHERE id='R-01'", Integer.class)).isEqualTo(100);
@@ -126,7 +128,7 @@ class FleetBoardIT {
             jdbc.execute("DROP TRIGGER reject_telemetry_commit ON robots");
             jdbc.execute("DROP FUNCTION reject_telemetry_commit()");
         }
-        telemetry.update(new RobotTelemetry("R-01", 0, 0, 0));
+        telemetry.update(RobotTelemetry.newBuilder().setRobotId("R-01").setX(0).setY(0).setBattery(0).build());
         assertThat(jdbc.queryForObject("SELECT battery FROM robots WHERE id='R-01'", Integer.class)).isZero();
     }
 
@@ -148,7 +150,7 @@ class FleetBoardIT {
                 String probe = UUID.randomUUID().toString();
                 try (var dlq = session.createConsumer(session.createQueue(Addresses.DLQ), "probeId='" + probe + "'")) {
                     var message = kind == 0 ? session.createTextMessage("invalid telemetry")
-                            : messages.toMessage(session, new RobotTelemetry(kind == 3 ? "unknown" : "R-01", 1, 0, kind == 1 ? 101 : 99));
+                            : messages.toMessage(session, RobotTelemetry.newBuilder().setRobotId(kind == 3 ? "unknown" : "R-01").setX(1).setY(0).setBattery(kind == 1 ? 101 : 99).build());
                     message.setStringProperty("probeId", probe);
                     if (kind == 2) message.setStringProperty(MessageHeaders.ROBOT_ID, "R-02");
                     producer.send(message);
@@ -161,6 +163,38 @@ class FleetBoardIT {
                 assertThat(jdbc.queryForObject("SELECT sum(battery) FROM robots", Integer.class)).isEqualTo(300);
             }
         }
+    }
+
+    @Test void dlqPanelReportsPoisonWithoutConsumingAndSurvivesBrokerOutage() throws Exception {
+        dlqBoard.refresh();
+        long before = dlqBoard.snapshot().count();
+        try (var connection = factory.createConnection(); var session = connection.createSession();
+             var producer = session.createProducer(session.createTopic(Addresses.ROBOT_TELEMETRY))) {
+            producer.send(session.createTextMessage("synthetic C022 invalid telemetry"));
+        }
+        until(() -> {
+            dlqBoard.refresh();
+            return Long.valueOf(before + 1).equals(dlqBoard.snapshot().count());
+        });
+        String html = page().body();
+        assertThat(html).contains("Message count: <strong>" + (before + 1) + "</strong>",
+                "Last error: <span>Unavailable</span>", "Artemis does not retain consumer exception text");
+        java.nio.file.Files.writeString(java.nio.file.Path.of("target/c022-fleet-populated.html"), html);
+        dlqBoard.refresh();
+        assertThat(dlqBoard.snapshot().count()).isEqualTo(before + 1);
+        BROKER.getDockerClient().pauseContainerCmd(BROKER.getContainerId()).exec();
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            var poll = executor.submit(dlqBoard::refresh);
+            long started = System.nanoTime();
+            assertThat(page().statusCode()).isEqualTo(200);
+            assertThat(Duration.ofNanos(System.nanoTime() - started)).isLessThan(Duration.ofSeconds(2));
+            poll.get(10, java.util.concurrent.TimeUnit.SECONDS);
+            html = page().body();
+            assertThat(html).contains("Broker or management unavailable", "Message count: <strong>Unavailable</strong>", "R-01");
+            java.nio.file.Files.writeString(java.nio.file.Path.of("target/c022-fleet-unavailable.html"), html);
+        } finally { BROKER.getDockerClient().unpauseContainerCmd(BROKER.getContainerId()).exec(); }
+        dlqBoard.refresh();
+        assertThat(dlqBoard.snapshot().count()).isEqualTo(before + 1);
     }
 
     static void until(BooleanSupplier condition) throws Exception {

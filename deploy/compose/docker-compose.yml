@@ -88,6 +88,7 @@ services:
     environment:
       <<: *service-env
       SERVER_PORT: 8082
+      DOSERUNNER_ORDER_FLEET_HOST: dispatch-service
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orders
       SPRING_DATASOURCE_USERNAME: orders
       SPRING_DATASOURCE_PASSWORD: ${ORDERS_DB_PASSWORD:-orders}
@@ -95,11 +96,12 @@ services:
 
   dispatch-service:
     <<: *service
-    build: { context: ../.., dockerfile: deploy/compose/Dockerfile, args: { MODULE: dispatch-service } }
+    build: { context: ../.., dockerfile: deploy/compose/Dockerfile.native, args: { MODULE: dispatch-service } }
     image: doserunner/dispatch-service:dev
     environment:
       <<: *service-env
       SERVER_PORT: 8083
+      DISPATCH_GRPC_ADDRESS: 0.0.0.0
       DISPATCH_PHARMACY_X: ${DISPATCH_PHARMACY_X:-0}
       DISPATCH_PHARMACY_Y: ${DISPATCH_PHARMACY_Y:-0}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/fleet
