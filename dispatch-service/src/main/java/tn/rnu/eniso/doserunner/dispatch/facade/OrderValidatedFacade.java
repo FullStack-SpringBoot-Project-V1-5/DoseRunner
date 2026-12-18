@@ -58,8 +58,15 @@ public class OrderValidatedFacade {
             store.recordEvent(eventId, orderId, hash);
             return;
         }
+        store.retainValidation(orderId, codec.encode(event));
         var mission = dispatch.assignValidated(orderId, event.getDestination(), event.getControlled())
                 .orElseThrow(() -> new IllegalStateException("No eligible robot; retry then DLQ"));
+        stage(event, traceId, mission);
+        store.recordEvent(eventId, orderId, hash);
+    }
+
+    void stage(OrderValidated event, String traceId, tn.rnu.eniso.doserunner.dispatch.dao.Mission mission) {
+        UUID orderId = mission.getOrderId();
         if (!store.hasPublication(mission.getId())) {
             // Existing publications retain their committed bytes even if routing later changes or fails.
             var route = routes.plan(new GridPoint(properties.pharmacyX(), properties.pharmacyY()), event.getDestination().getPoint());
@@ -78,7 +85,6 @@ public class OrderValidatedFacade {
             store.stage(mission.getId(), orderId, robotId, sequence, traceId, UUID.fromString(assigned.getEventId()),
                     codec.encode(assigned), codec.encode(command));
         }
-        store.recordEvent(eventId, orderId, hash);
     }
 
     public static UUID uuid(String value) {

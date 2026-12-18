@@ -43,6 +43,7 @@ class DispatchMessagingIT {
     @Autowired OrderValidatedFacade facade;
     @Autowired DispatchMessageStore store;
     @Autowired DispatchDecisionFacade decisions;
+    @Autowired MissionAbortFacade aborts;
     @Autowired org.springframework.core.env.Environment environment;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     tn.rnu.eniso.doserunner.dispatch.bo.RoutePlanner routes;
@@ -56,6 +57,130 @@ class DispatchMessagingIT {
         jdbc.update("DELETE FROM dispatch_command_sequence"); jdbc.update("DELETE FROM missions");
         jdbc.update("UPDATE robots SET status='IDLE', battery=100");
     }
+    @Test void breakdownReassignsAtMostTwiceAndNeverReenablesFailedRobots() {
+        var event = OrderValidatedListenerTest.event();
+        facade.process(event, "c021");
+        for (int attempt = 0; attempt < 3; attempt++) {
+            acceptAll();
+            var assigned = latestAssignment();
+            var abort = abort(assigned);
+            aborts.process(abort, "c021");
+            aborts.process(abort, "c021");
+            aborts.process(MissionAborted.newBuilder(abort).setEventId(UUID.randomUUID().toString()).build(), "c021");
+            assertThat(aborts.recoverNext()).isEqualTo(attempt < 2);
+        }
+        assertThat(count("missions")).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM robots WHERE status='OFFLINE'", Integer.class)).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispatch_outbox WHERE command_state <> 'SUPPRESSED'", Integer.class)).isZero();
+    }
+
+    @Test void explicitRaceRejectionCreatesFreshImmutableProposalForTheSameMission() throws Exception {
+        facade.process(OrderValidatedListenerTest.event(), "c021"); acceptAll();
+        var first = latestAssignment(); aborts.process(abort(first), "c021");
+        assertThat(aborts.recoverNext()).isTrue();
+        var proposal = latestAssignment();
+        assertThat(relay.relayNext()).isTrue();
+        var rejected = decision(proposal, DispatchDecisionOutcome.REJECTED, "OTHER_ASSIGNMENT_ACCEPTED");
+        decisions.process(rejected);
+        var fresh = latestAssignment();
+        assertThat(fresh.getEventId()).isNotEqualTo(proposal.getEventId());
+        assertThat(fresh.getMissionId()).isEqualTo(proposal.getMissionId());
+        assertThat(relay.relayNext()).isTrue();
+        try (var connection = factory.createConnection(); var session = connection.createSession();
+             var consumer = session.createConsumer(session.createQueue(Addresses.EVENTS + "::" + Addresses.QUEUE_ORDER_SERVICE),
+                 "eventType='RobotAssigned' AND orderId='" + fresh.getOrderId() + "'")) {
+            connection.start();
+            var originalMessage = consumer.receive(5000); var freshMessage = consumer.receive(5000);
+            assertThat(originalMessage).isNotNull(); assertThat(freshMessage).isNotNull();
+            assertThat(messages.fromMessage(originalMessage, RobotAssigned.class).getEventId()).isEqualTo(proposal.getEventId());
+            assertThat(messages.fromMessage(freshMessage, RobotAssigned.class).getEventId()).isEqualTo(fresh.getEventId());
+        }
+        decisions.process(rejected);
+        assertThat(latestAssignment()).isEqualTo(fresh);
+        assertThat(count("dispatch_proposal_history")).isEqualTo(3);
+        decisions.process(decision(fresh, DispatchDecisionOutcome.ACCEPTED, null));
+        decisions.process(decision(first, DispatchDecisionOutcome.ACCEPTED, null));
+        assertThat(jdbc.queryForObject("SELECT command_state FROM dispatch_outbox ORDER BY id DESC LIMIT 1", String.class)).isEqualTo("READY");
+        assertThat(jdbc.queryForObject("SELECT command_state FROM dispatch_outbox ORDER BY id LIMIT 1", String.class)).isEqualTo("SUPPRESSED");
+    }
+
+    @Test void noCapacityRemainsDurableUntilAuthoritativeReplacementTimeout() {
+        facade.process(OrderValidatedListenerTest.event(), "c021"); acceptAll();
+        var first = latestAssignment(); aborts.process(abort(first), "c021");
+        jdbc.update("UPDATE robots SET status='OFFLINE'");
+        assertThat(aborts.recoverNext()).isFalse();
+        var timeout = DispatchDecision.newBuilder().setEventId(UUID.randomUUID().toString())
+            .setOrderId(first.getOrderId()).setOccurredAt(java.time.Instant.now()).setCausationEventId(UUID.randomUUID().toString())
+            .setOutcome(DispatchDecisionOutcome.TIMED_OUT).setReason("DISPATCH_TIMEOUT").build();
+        decisions.process(timeout);
+        jdbc.update("UPDATE robots SET status='IDLE'");
+        assertThat(aborts.recoverNext()).isFalse();
+        assertThat(count("missions")).isOne();
+    }
+
+    @Test void invalidAbortAndRoutingFailureRollBackWithoutLosingRecovery() {
+        facade.process(OrderValidatedListenerTest.event(), "c021"); acceptAll();
+        var first = latestAssignment();
+        assertThatThrownBy(() -> aborts.process(MissionAborted.newBuilder(abort(first)).setRobotId("wrong").build(), "c021"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(count("dispatch_recovery")).isZero();
+        aborts.process(abort(first), "c021");
+        org.mockito.Mockito.doThrow(new java.lang.IllegalStateException("route down")).when(routes)
+            .plan(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+        assertThatThrownBy(aborts::recoverNext).isInstanceOf(java.lang.IllegalStateException.class);
+        assertThat(count("missions")).isOne();
+        org.mockito.Mockito.reset(routes);
+        assertThat(aborts.recoverNext()).isTrue();
+    }
+
+    @Test void realBrokerAbortAndConcurrentDuplicatesCreateOneReplacement() throws Exception {
+        facade.process(OrderValidatedListenerTest.event(), "c021-broker"); acceptAll();
+        var first = latestAssignment(); var event = abort(first);
+        try (var c = factory.createConnection(); var session = c.createSession();
+             var producer = session.createProducer(session.createTopic(Addresses.EVENTS))) {
+            var message = messages.toMessage(session, event);
+            message.setStringProperty(MessageHeaders.ORDER_ID, event.getOrderId());
+            message.setStringProperty(MessageHeaders.TRACE_ID, "c021-broker");
+            producer.send(message);
+        }
+        until(() -> count("dispatch_recovery") == 1);
+        try (var workers = Executors.newFixedThreadPool(2)) {
+            var start = new CountDownLatch(1);
+            var one = workers.submit(() -> { start.await(); aborts.process(event, "c021-broker"); return aborts.recoverNext(); });
+            var two = workers.submit(() -> { start.await(); aborts.process(event, "c021-broker"); return aborts.recoverNext(); });
+            start.countDown();
+            assertThat(java.util.List.of(one.get(15, TimeUnit.SECONDS), two.get(15, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(true, false);
+        }
+        assertThat(count("missions")).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM missions WHERE status='ASSIGNED'", Integer.class)).isOne();
+        assertThat(latestAssignment().getRobotId()).isNotEqualTo(first.getRobotId());
+    }
+
+    @Test void legacyRecoveryRequiresReconciliationWithoutBlockingNewOrders() {
+        var legacy = OrderValidatedListenerTest.event();
+        legacy.setOrderId("00000000-0000-0000-0000-000000000001");
+        facade.process(legacy, "legacy"); acceptAll();
+        aborts.process(abort(latestAssignment()), "legacy");
+        jdbc.update("UPDATE dispatch_validation SET payload = NULL WHERE order_id = ?", UUID.fromString(legacy.getOrderId()));
+        var current = OrderValidatedListenerTest.event();
+        facade.process(current, "current"); acceptAll();
+        aborts.process(abort(latestAssignment()), "current");
+        assertThat(aborts.recoverNext()).isTrue();
+        assertThat(latestAssignment().getOrderId()).isEqualTo(current.getOrderId());
+        assertThat(jdbc.queryForObject("SELECT pending FROM dispatch_recovery WHERE order_id = ?", Boolean.class,
+            UUID.fromString(legacy.getOrderId()))).isTrue();
+    }
+
+    RobotAssigned latestAssignment() {
+        return codec.decode(jdbc.queryForObject("SELECT assigned FROM dispatch_outbox ORDER BY id DESC LIMIT 1", byte[].class), RobotAssigned.class);
+    }
+    static MissionAborted abort(RobotAssigned assigned) {
+        return MissionAborted.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(java.time.Instant.now())
+            .setOrderId(assigned.getOrderId()).setMissionId(assigned.getMissionId()).setRobotId(assigned.getRobotId())
+            .setReason(AbortReason.LOW_BATTERY).build();
+    }
+
     void acceptAll() {
         for (byte[] bytes : jdbc.queryForList("SELECT assigned FROM dispatch_outbox WHERE command_state = 'WAITING'", byte[].class)) {
             var assigned = codec.decode(bytes, RobotAssigned.class);

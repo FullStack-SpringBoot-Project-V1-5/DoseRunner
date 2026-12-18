@@ -37,7 +37,9 @@ class DispatchEventPublisherTest {
                 .hasMessageContaining("synthetic second-send failure");
         verify(first,never()).send(any(Message.class)); verify(session).rollback(); verify(session,never()).commit();
     }
-    @Test void assignmentRetriesKeepStoredBytesIdentityTimestampAndHeaders() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void assignmentRetriesKeepStoredBytesIdentityTimestampAndHeaders(boolean freshProposal) throws Exception {
         var codec = AvroMessageCodec.forContracts();
         var template = mock(JmsTemplate.class);
         var session = mock(Session.class);
@@ -57,7 +59,7 @@ class DispatchEventPublisherTest {
                 .setOrderId(order.toString()).setRobotId("R-01").setMissionId(mission.toString())
                 .setEtaSeconds(7).setPath(List.of()).build();
         byte[] stored = codec.encode(assigned);
-        var publication = new Publication(1, mission, order, "R-01", "retry-trace", stored, new byte[0], "assigned");
+        var publication = new Publication(1, mission, order, "R-01", "retry-trace", stored, new byte[0], "assigned", freshProposal);
         var publisher = new DispatchEventPublisher(template, codec, new AvroJmsMessages(codec));
         assertThatThrownBy(() -> publisher.publish(publication)).hasMessageContaining("injected publication failure");
         publisher.publish(publication);
@@ -66,7 +68,7 @@ class DispatchEventPublisherTest {
             verify(message).setStringProperty(MessageHeaders.EVENT_TYPE, "RobotAssigned");
             verify(message).setStringProperty(MessageHeaders.ORDER_ID, order.toString());
             verify(message).setStringProperty(MessageHeaders.TRACE_ID, "retry-trace");
-            verify(message).setStringProperty("_AMQ_DUPL_ID", "dispatch:" + mission + ":assigned");
+            verify(message).setStringProperty("_AMQ_DUPL_ID", "dispatch:" + mission + ":assigned" + (freshProposal ? ":" + assigned.getEventId() : ""));
         }
         verify(session).rollback();
         verify(session).commit();

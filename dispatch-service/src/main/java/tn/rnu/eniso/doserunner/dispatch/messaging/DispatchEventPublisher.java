@@ -56,7 +56,9 @@ public class DispatchEventPublisher {
         var message = messages.toMessage(session, record);
         message.setStringProperty(MessageHeaders.ORDER_ID, p.orderId().toString());
         message.setStringProperty(MessageHeaders.TRACE_ID, p.traceId());
-        message.setStringProperty("_AMQ_DUPL_ID", "dispatch:" + p.missionId() + ":" + kind);
+        String duplicateId = "dispatch:" + p.missionId() + ":" + kind;
+        if (!command && p.freshProposal()) duplicateId += ":" + ((RobotAssigned)record).getEventId();
+        message.setStringProperty("_AMQ_DUPL_ID", duplicateId);
         if (command) {
             message.setStringProperty(MessageHeaders.ROBOT_ID, p.robotId());
             message.setStringProperty(MessageHeaders.GROUP_ID, p.robotId());
