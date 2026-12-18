@@ -4,10 +4,18 @@ import jakarta.jms.*;
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
 import tn.rnu.eniso.doserunner.contracts.messaging.*;
 import tn.rnu.eniso.doserunner.contracts.robot.RobotTelemetry;
+import tn.rnu.eniso.doserunner.dispatch.messaging.DlqManagementReader;
 
 /** Executed inside the HA network with the packaged application's actual runtime libraries. */
 public final class HaClientProbe {
     public static void main(String[] args) throws Exception {
+        var dlq = new DlqManagementReader(
+                "(tcp://artemis:61616,tcp://artemis-backup:61616)?ha=true&reconnectAttempts=-1&initialConnectAttempts=0&callTimeout=2000",
+                "c018", "c018-test");
+        try {
+            if (dlq.messageCount() != 0) throw new AssertionError("Expected empty isolated DLQ");
+            System.out.println("C022_HA_DLQ_OK");
+        } finally { dlq.close(); }
         try (var factory = new ActiveMQConnectionFactory(
                 "(tcp://artemis:61616,tcp://artemis-backup:61616)?ha=true&reconnectAttempts=-1&initialConnectAttempts=0&callTimeout=2000")) {
             if (!factory.isHA() || factory.getReconnectAttempts() != -1 || factory.getInitialConnectAttempts() != 0)
