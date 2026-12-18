@@ -542,6 +542,31 @@ class DispatchArbitrationIT {
     }
 
     @Test
+    void aReplacementProposedBeforeTheAbortIsRejectedThenAcceptedWhenDispatchProposesItAgainAfterTheAbort() {
+        String drug = stock.newDrug(false, 10);
+        UUID orderId = validatedOrder(drug);
+        RobotAssigned first = robotAssigned(orderId, "R-01", "C021-E-" + orderId);
+        arbitration.onRobotAssigned(first);
+        RobotAssigned early = robotAssigned(orderId, "R-02", "C021-F-" + orderId);
+
+        arbitration.onRobotAssigned(early);
+        assertThat(storedDecision(early.getEventId()).getReason()).isEqualTo("OTHER_ASSIGNMENT_ACCEPTED");
+        arbitration.onMissionAborted(missionAborted(first, AbortReason.LOW_BATTERY));
+        RobotAssigned proposedAgain = freshCopy(early).setOccurredAt(now()).build();
+        arbitration.onRobotAssigned(proposedAgain);
+
+        assertThat(storedDecision(proposedAgain.getEventId()).getOutcome()).isEqualTo(DispatchDecisionOutcome.ACCEPTED);
+        assertThat(storedDecision(proposedAgain.getEventId()).getMissionId()).isEqualTo(early.getMissionId());
+        assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.ASSIGNED);
+        assertThat(orderFacade.get(orderId).robotId()).isEqualTo("R-02");
+        assertThat(stock.reserved(drug)).isEqualTo(QTY);
+        assertThat(arbitration.onRobotAssigned(early)).isEqualTo(SagaOutcome.DUPLICATE);
+        assertThat(storedDecision(early.getEventId()).getReason()).isEqualTo("OTHER_ASSIGNMENT_ACCEPTED");
+        assertThat(jdbc.queryForList("SELECT attempt || ':' || outcome FROM dispatch_race WHERE order_id = ? "
+                + "ORDER BY attempt", String.class, orderId)).containsExactly("0:ACCEPTED", "1:ACCEPTED");
+    }
+
+    @Test
     void anOperatorCancelGoesToManualDeliveryWithoutOpeningAReplacement() {
         String drug = stock.newDrug(false, 10);
         UUID orderId = validatedOrder(drug);
