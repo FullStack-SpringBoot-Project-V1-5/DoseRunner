@@ -18,6 +18,7 @@ class PyramidArchitectureTest {
     private static final String BO = "..order.bo..";
     private static final String DAO = "..order.dao..";
     private static final String MESSAGING = "..order.messaging..";
+    private static final String FLEET = "..order.fleet..";
     private static final String SHARED = "..order.shared..";
 
     @ArchTest
@@ -28,11 +29,13 @@ class PyramidArchitectureTest {
             .layer("BO").definedBy(BO)
             .layer("DAO").definedBy(DAO)
             .layer("Messaging").definedBy(MESSAGING)
+            .layer("Fleet").definedBy(FLEET)
             .whereLayer("Pres").mayNotBeAccessedByAnyLayer()
             .whereLayer("Facade").mayOnlyBeAccessedByLayers("Pres")
             .whereLayer("BO").mayOnlyBeAccessedByLayers("Facade")
             .whereLayer("DAO").mayOnlyBeAccessedByLayers("Facade", "BO")
-            .whereLayer("Messaging").mayOnlyBeAccessedByLayers("Facade");
+            .whereLayer("Messaging").mayOnlyBeAccessedByLayers("Facade")
+            .whereLayer("Fleet").mayOnlyBeAccessedByLayers("Facade");
 
     @ArchTest
     static final ArchRule pres_never_touches_the_dao = noClasses().that().resideInAPackage(PRES)
@@ -64,7 +67,7 @@ class PyramidArchitectureTest {
 
     @ArchTest
     static final ArchRule shared_depends_on_no_layer = noClasses().that().resideInAPackage(SHARED)
-            .should().dependOnClassesThat().resideInAnyPackage(PRES, FACADE, BO, DAO, MESSAGING);
+            .should().dependOnClassesThat().resideInAnyPackage(PRES, FACADE, BO, DAO, MESSAGING, FLEET);
 
     @ArchTest
     static final ArchRule controllers_live_in_pres = classes()

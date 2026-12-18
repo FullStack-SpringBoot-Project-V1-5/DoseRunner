@@ -3,7 +3,7 @@ spring:
     name: robot-sim
   artemis:
     mode: native
-    broker-url: ${SPRING_ARTEMIS_BROKER_URL:tcp://localhost:61616?callTimeout=2000&reconnectAttempts=0}
+    broker-url: ${SPRING_ARTEMIS_BROKER_URL:tcp://localhost:61616?callTimeout=2000&ha=true&reconnectAttempts=-1&initialConnectAttempts=0}
     user: ${SPRING_ARTEMIS_USER:artemis}
     password: ${SPRING_ARTEMIS_PASSWORD:artemis}
 

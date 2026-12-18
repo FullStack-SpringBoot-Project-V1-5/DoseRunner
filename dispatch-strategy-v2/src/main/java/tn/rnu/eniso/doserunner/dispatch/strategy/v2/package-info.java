@@ -1,5 +1,5 @@
 /**
- * Load-aware DispatchStrategy (v2). Registered in META-INF/services so dispatch-service finds it via ServiceLoader,
- * the same runtime-driver idea as the course printer drivers. Owner: C. Istio canaries it in week 3.
+ * Conservative load-aware DispatchStrategy plugin: real outstanding-work eligibility and distance/battery ranking.
+ * Registered through ServiceLoader; true queue-sensitive ranking and Istio canary are not implemented.
  */
 package tn.rnu.eniso.doserunner.dispatch.strategy.v2;

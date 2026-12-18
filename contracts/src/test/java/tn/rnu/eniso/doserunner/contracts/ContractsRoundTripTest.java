@@ -11,6 +11,8 @@ import tn.rnu.eniso.doserunner.contracts.common.OrderRef;
 import tn.rnu.eniso.doserunner.contracts.common.RobotRef;
 import tn.rnu.eniso.doserunner.contracts.events.AbortReason;
 import tn.rnu.eniso.doserunner.contracts.events.DeliveryConfirmed;
+import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
+import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
 import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.OrderPlaced;
@@ -32,10 +34,6 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/**
- * Every contract must survive Avro single-object encoding (the wire format on Artemis), and the encoded
- * bytes must start with the marker + the writer schema's CRC-64-AVRO fingerprint.
- */
 class ContractsRoundTripTest {
 
     @org.junit.jupiter.api.BeforeAll
@@ -43,7 +41,6 @@ class ContractsRoundTripTest {
         AvroTrust.install();
     }
 
-    // timestamp-millis drops sub-millisecond precision: truncate so equals() holds after decoding
     private static final Instant NOW = Instant.now().truncatedTo(ChronoUnit.MILLIS);
     private static final Location WARD = Location.newBuilder()
             .setWard("CARDIO-2").setRoom("214").setPoint(new GridPoint(12, 3)).build();
@@ -67,6 +64,9 @@ class ContractsRoundTripTest {
                 DispatchTimedOut.newBuilder().setEventId("e6").setOccurredAt(NOW).setOrderId("o1").build(),
                 MissionAborted.newBuilder().setEventId("e7").setOccurredAt(NOW).setOrderId("o1")
                         .setRobotId("R-01").setMissionId("m1").setReason(AbortReason.LOW_BATTERY).build(),
+                DispatchDecision.newBuilder().setEventId("e8").setOccurredAt(NOW).setOrderId("o1")
+                        .setCausationEventId("e6").setOutcome(DispatchDecisionOutcome.TIMED_OUT)
+                        .setMissionId(null).setRobotId(null).setReason("DISPATCH_TIMEOUT").build(),
                 MissionCommand.newBuilder().setMissionId("m1").setRobotId("R-01").setOrderId("o1").setSeq(1)
                         .setWaypoints(PATH).setCompartmentCode("C2").setIssuedAt(NOW).build(),
                 RobotTelemetry.newBuilder().setRobotId("R-01").setX(3).setY(4).setBattery(87).build(),
@@ -100,8 +100,8 @@ class ContractsRoundTripTest {
 
     @Test
     void decoderRejectsBytesWrittenWithAnotherSchema() throws Exception {
-        ByteBuffer telemetry = ((RobotTelemetry) samples().get(8)).toByteBuffer();
-        // An OrderValidated decoder has no idea what that fingerprint is: it must fail loudly, never misread.
+        ByteBuffer telemetry = samples().stream().filter(RobotTelemetry.class::isInstance).map(RobotTelemetry.class::cast)
+                .findFirst().orElseThrow().toByteBuffer();
         assertThatThrownBy(() -> OrderValidated.fromByteBuffer(telemetry)).isInstanceOf(MissingSchemaException.class);
     }
 

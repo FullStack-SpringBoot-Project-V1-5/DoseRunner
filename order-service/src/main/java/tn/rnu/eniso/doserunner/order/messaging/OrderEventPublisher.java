@@ -40,6 +40,14 @@ public class OrderEventPublisher {
         sendAfterCommit(OrderEventMapper.toAvro(notice), notice.orderId().toString());
     }
 
+    public void publish(PickupConfirmedNotice notice) {
+        sendAfterCommit(OrderEventMapper.toAvro(notice), notice.orderId().toString());
+    }
+
+    public void publish(DeliveryConfirmedNotice notice) {
+        sendAfterCommit(OrderEventMapper.toAvro(notice), notice.orderId().toString());
+    }
+
     private void sendAfterCommit(SpecificRecord event, String orderId) {
         String traceId = MDC.get(TraceHeaders.MDC_TRACE_ID);
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
