@@ -35,7 +35,7 @@ class C020SagaIT extends ContainersSupport {
     @Autowired AvroJmsMessages messages;
     @Autowired OrderFacade orders;
     @Autowired JdbcTemplate jdbc;
-    @MockitoSpyBean SagaFacade saga;
+    @MockitoSpyBean DispatchArbitrationFacade arbitration;
 
     @Test void activeAndAcceptedWaitingAbortBeforePickupAndDuplicateHasNoAdditionalEffect() throws Exception {
         verifyBreakdown(false);
@@ -110,7 +110,7 @@ class C020SagaIT extends ContainersSupport {
                     var expected = pickedUp ? OrderStatus.MANUAL_DELIVERY : OrderStatus.VALIDATED;
                     await().atMost(Duration.ofSeconds(15)).until(() -> orders.get(order).status() == expected);
                     send(session, abort, order); // omit broker duplicate ID to exercise saga UUID deduplication
-                    verify(saga, timeout(5000).times(2)).onMissionAborted(argThat(e -> e.getEventId().equals(abort.getEventId())));
+                    verify(arbitration, timeout(5000).times(2)).onMissionAborted(argThat(e -> e.getEventId().equals(abort.getEventId())));
                     assertThat(jdbc.queryForObject("SELECT count(*) FROM processed_event WHERE event_id=?", Integer.class,
                             UUID.fromString(abort.getEventId()))).isEqualTo(1);
                     assertThat(orders.get(order).status()).isEqualTo(expected);

@@ -1,5 +1,54 @@
 # C020 — Robot-sim breakdown and MissionAborted event publication
 
+## 2026-12-18 — Joint fixture follows PR #19 abort handling
+
+C020 remains **passed** following its prior independent approval and publication
+as `4e48821`. This section supersedes historical pending-review statements below.
+The current follow-up changes only the joint fixture/runner and documentation;
+it has no new independent review. Wassim subsequently authorized publishing only
+these three paths; local harness files, C017 and C022 remain excluded.
+
+`C020SagaIT` now spies `DispatchArbitrationFacade`, including its duplicate-call
+verification. PR #19 moved `MissionAborted` handling there from `SagaFacade`.
+All existing assertions remain: active and accepted waiting missions abort before
+pickup with reserved stock retained; a post-pickup abort requires manual delivery
+without restoring consumed stock; replay produces one processed-event receipt
+and no additional stock/decision effect. No teammate production code changed.
+
+Fresh NixOS Java **25.0.5.1** / Maven **3.9.16** joint verification against PR #19
+head `7ac1d23c0ef2821c45238277ecdc3bdeb4e25980` passed **24 tests**:
+`C020SagaIT` 2, `OrderSagaIT` 8 and `DispatchArbitrationIT` 14, with zero
+failures/errors/skips, using isolated real PostgreSQL and Artemis. The simulator
+classes are an immutable copy of the current build at HEAD `7af61bf`.
+Evidence: `/tmp/c020-spy/{result.json,inputs.json,reports/,maven.log}`.
+The updated runner also passed the same24 tests end-to-end using `--archive` and
+`--sim-classes`; `/tmp/c020-spy-runner/` retains its inputs, result and reports.
+These two runs overlap; they are not48 distinct tests.
+This is automated compatibility verification, not teammate-attended sign-off,
+hosted CI or a new full-stack deployment. The full root reactor was not rerun for
+this fixture-only follow-up; retained C022 Java25 clean verification passed574.
+
+The runner now defaults to this PR #19 revision and accepts its GitHub tarball
+with `--archive`, recording archive, fixture, runner and simulator hashes. This
+avoids fetching Git refs when the pinned commit is absent locally. The archive
+must correspond to `--revision`; download by the full SHA as shown here:
+
+```sh
+rtk proxy sh -c 'gh api repos/FullStack-SpringBoot-Project-V1-5/DoseRunner/tarball/7ac1d23c0ef2821c45238277ecdc3bdeb4e25980 > /tmp/c020-pr19.tar.gz'
+rtk proxy env JAVA_HOME=/run/current-system/sw/lib/openjdk \
+  MAVEN_USER_HOME=/tmp/doserunner-maven \
+  JAVA_TOOL_OPTIONS=-Ddoserunner.sodium.lib=/nix/store/gaaqqkh7pvr85vh2vdclw8z2m4w1lq8q-libsodium-1.0.20/lib/libsodium.so \
+  LD_LIBRARY_PATH=/nix/store/dj06r96j515npcqi9d8af1d1c60bx2vn-gcc-14.3.0-lib/lib \
+  python3 robot-sim/src/test/joint/run-joint.py \
+  --revision 7ac1d23c0ef2821c45238277ecdc3bdeb4e25980 \
+  --archive /tmp/c020-pr19.tar.gz --evidence /tmp/c020-joint-pr19-new
+```
+
+Compile `robot-sim` first, or pass an immutable current build using
+`--sim-classes`. Evidence must be a new directory outside the repository.
+Existing development databases/volumes, frozen contracts, C021 and C022 stay
+unchanged. No production change, merge or PR write is included.
+
 ## 2026-12-14 — Shutdown review follow-up; in_progress
 
 The independent complete-C020 review requested changes for one Medium finding:
@@ -175,7 +224,9 @@ rtk proxy env JAVA_HOME=/run/current-system/sw/lib/openjdk \
 
 The initial failed environment run is retained at
 `/tmp/c020-20261214-full-verify.log`; it is not passing evidence.
-For the automated joint check (compile the simulator first):
+Historical PR #17 command below requires the old fixture at `4e48821`; the
+current fixture uses PR #19 and the reproduction command above instead.
+For the historical automated joint check (compile the simulator first):
 
 ```sh
 rtk proxy env JAVA_HOME=/run/current-system/sw/lib/openjdk \
