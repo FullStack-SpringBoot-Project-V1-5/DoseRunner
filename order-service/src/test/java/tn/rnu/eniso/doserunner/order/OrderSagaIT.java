@@ -146,7 +146,7 @@ class OrderSagaIT extends ContainersSupport {
     }
 
     @Test
-    void anAbortBeforePickupRequeuesWithoutAuthorizingAReplacementMission() throws Exception {
+    void anAbortBeforePickupRequeuesAndTheReplacementMissionIsAccepted() throws Exception {
         String drug = stock.newDrug(false, 10);
         UUID orderId = validatedOrder(drug);
         publish(robotAssigned(orderId, "R-01", "M-1-" + orderId), orderId);
@@ -155,12 +155,14 @@ class OrderSagaIT extends ContainersSupport {
         publish(missionAborted(orderId, "R-01", "M-1-" + orderId, AbortReason.ROBOT_FAULT), orderId);
         OrderView requeued = awaitStatus(orderId, OrderStatus.VALIDATED);
         assertThat(requeued.robotId()).isNull();
+        assertThat(jdbc.queryForList("SELECT attempt FROM dispatch_timeout_outbox WHERE order_id = ? ORDER BY attempt",
+                Integer.class, orderId)).containsExactly(0, 1);
 
         publish(robotAssigned(orderId, "R-02", "M-2-" + orderId), orderId);
-        awaitProcessedEvents(orderId, 3);
-        assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.VALIDATED);
+        OrderView replaced = awaitStatus(orderId, OrderStatus.ASSIGNED);
+        assertThat(replaced.robotId()).isEqualTo("R-02");
         assertThat(jdbc.queryForList("SELECT outcome FROM dispatch_decision_outbox WHERE order_id = ?", String.class,
-                orderId)).containsExactlyInAnyOrder("ACCEPTED", "REJECTED");
+                orderId)).containsExactly("ACCEPTED", "ACCEPTED");
         assertThat(stock.reserved(drug)).isEqualTo(QTY);
     }
 

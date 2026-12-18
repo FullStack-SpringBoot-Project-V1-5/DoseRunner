@@ -24,9 +24,11 @@ import org.testcontainers.activemq.ArtemisContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tn.rnu.eniso.doserunner.commons.trace.TraceHeaders;
 import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
+import tn.rnu.eniso.doserunner.contracts.events.AbortReason;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
+import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.PickupConfirmed;
 import tn.rnu.eniso.doserunner.contracts.events.RobotAssigned;
 import tn.rnu.eniso.doserunner.contracts.messaging.Addresses;
@@ -450,6 +452,172 @@ class DispatchArbitrationIT {
         assertThat(stock.reserved(drug)).isEqualTo(2 * QTY);
     }
 
+    @Test
+    void aBrokenDownMissionIsReplacedTwiceThenManualDeliveryReleasesTheStockOnce() throws Exception {
+        String drug = stock.newDrug(false, 10);
+        UUID orderId = validatedOrder(drug);
+        RobotAssigned first = robotAssigned(orderId, "R-01", "C021-A-" + orderId);
+        arbitration.onRobotAssigned(first);
+        byte[] firstAcceptance = payloadOf(decisionIdFor(first.getEventId()));
+
+        publishAsRobot(missionAborted(first, AbortReason.LOW_BATTERY), orderId);
+        awaitStatus(orderId, OrderStatus.VALIDATED);
+        assertThat(timeoutAttempts(orderId)).containsExactly(0, 1);
+        assertThat(arbitration.onDispatchTimedOut(scheduledTimeout(orderId, 0))).isEqualTo(SagaOutcome.IGNORED);
+        assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.VALIDATED);
+
+        RobotAssigned second = robotAssigned(orderId, "R-02", "C021-B-" + orderId);
+        RobotAssigned concurrent = robotAssigned(orderId, "R-03", "C021-C-" + orderId);
+        assertThat(arbitration.onRobotAssigned(second)).isEqualTo(SagaOutcome.APPLIED);
+        assertThat(arbitration.onRobotAssigned(concurrent)).isEqualTo(SagaOutcome.IGNORED);
+        assertThat(storedDecision(concurrent.getEventId()).getReason()).isEqualTo("OTHER_ASSIGNMENT_ACCEPTED");
+
+        MissionAborted secondAbort = missionAborted(second, AbortReason.ROBOT_FAULT);
+        assertThat(arbitration.onMissionAborted(secondAbort)).isEqualTo(SagaOutcome.APPLIED);
+        assertThat(arbitration.onMissionAborted(secondAbort)).isEqualTo(SagaOutcome.DUPLICATE);
+        assertThat(arbitration.onMissionAborted(missionAborted(first, AbortReason.LOW_BATTERY)))
+                .isEqualTo(SagaOutcome.IGNORED);
+        assertThat(timeoutAttempts(orderId)).containsExactly(0, 1, 2);
+
+        RobotAssigned third = robotAssigned(orderId, "R-01", "C021-D-" + orderId);
+        arbitration.onRobotAssigned(third);
+        assertThat(orderFacade.get(orderId).robotId()).isEqualTo("R-01");
+        assertThatThrownBy(() -> arbitration.onRobotAssigned(freshCopy(first).build()))
+                .isInstanceOf(SagaEventRejectedException.class);
+        assertThat(stock.reserved(drug)).isEqualTo(QTY);
+
+        arbitration.onMissionAborted(missionAborted(third, AbortReason.PATH_BLOCKED));
+        OrderView manual = orderFacade.get(orderId);
+        assertThat(manual.status()).isEqualTo(OrderStatus.MANUAL_DELIVERY);
+        assertThat(manual.manualDeliveryReason()).isEqualTo("MISSION_ABORTED_PATH_BLOCKED");
+        assertThat(stock.reserved(drug)).isZero();
+        assertThat(stock.available(drug)).isEqualTo(10);
+        assertThat(timeoutAttempts(orderId)).containsExactly(0, 1, 2);
+
+        RobotAssigned late = robotAssigned(orderId, "R-02", "C021-E-" + orderId);
+        arbitration.onRobotAssigned(late);
+        assertThat(storedDecision(late.getEventId()).getReason()).isEqualTo("REPLACEMENT_LIMIT_REACHED");
+        assertThat(arbitration.onDispatchTimedOut(scheduledTimeout(orderId, 2))).isEqualTo(SagaOutcome.IGNORED);
+
+        assertThat(stock.available(drug)).isEqualTo(10);
+        assertThat(decisionOutcomes(orderId)).containsExactlyInAnyOrder("ACCEPTED", "ACCEPTED", "REJECTED", "ACCEPTED",
+                "REJECTED");
+        assertThat(jdbc.queryForList("SELECT attempt || ':' || outcome || ':' || (aborted_at IS NOT NULL) "
+                + "FROM dispatch_race WHERE order_id = ? ORDER BY attempt", String.class, orderId))
+                .containsExactly("0:ACCEPTED:true", "1:ACCEPTED:true", "2:ACCEPTED:true");
+        assertThat(payloadOf(decisionIdFor(first.getEventId()))).isEqualTo(firstAcceptance);
+        drainDecisions();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM dispatch_decision_outbox WHERE order_id = ? "
+                + "AND sent_at IS NULL", Integer.class, orderId)).isZero();
+    }
+
+    @Test
+    void theReplacementTimeoutWinsWhenNoReplacementIsAcceptedInTime() {
+        String drug = stock.newDrug(false, 10);
+        UUID orderId = validatedOrder(drug);
+        RobotAssigned first = robotAssigned(orderId, "R-01", "C021-T-" + orderId);
+        arbitration.onRobotAssigned(first);
+        arbitration.onMissionAborted(missionAborted(first, AbortReason.ROBOT_FAULT));
+
+        DispatchTimedOut replacementTimeout = scheduledTimeout(orderId, 1);
+        assertThat(replacementTimeout.getOccurredAt()).isAfter(scheduledTimeout(orderId, 0).getOccurredAt());
+        assertThat(arbitration.onDispatchTimedOut(replacementTimeout)).isEqualTo(SagaOutcome.APPLIED);
+
+        OrderView manual = orderFacade.get(orderId);
+        assertThat(manual.status()).isEqualTo(OrderStatus.MANUAL_DELIVERY);
+        assertThat(manual.manualDeliveryReason()).isEqualTo("DISPATCH_TIMEOUT");
+        assertThat(stock.reserved(drug)).isZero();
+        assertThat(stock.available(drug)).isEqualTo(10);
+        DispatchDecision timedOut = storedDecision(replacementTimeout.getEventId());
+        assertThat(timedOut.getOutcome()).isEqualTo(DispatchDecisionOutcome.TIMED_OUT);
+        assertThat(timedOut.getMissionId()).isNull();
+
+        RobotAssigned tooLate = robotAssigned(orderId, "R-02", "C021-U-" + orderId);
+        arbitration.onRobotAssigned(tooLate);
+        assertThat(storedDecision(tooLate.getEventId()).getReason()).isEqualTo("DISPATCH_TIMEOUT");
+        assertThat(arbitration.onDispatchTimedOut(replacementTimeout)).isEqualTo(SagaOutcome.DUPLICATE);
+        assertThat(stock.available(drug)).isEqualTo(10);
+        assertThat(jdbc.queryForList("SELECT attempt || ':' || outcome FROM dispatch_race WHERE order_id = ? "
+                + "ORDER BY attempt", String.class, orderId)).containsExactly("0:ACCEPTED", "1:TIMED_OUT");
+    }
+
+    @Test
+    void anOperatorCancelGoesToManualDeliveryWithoutOpeningAReplacement() {
+        String drug = stock.newDrug(false, 10);
+        UUID orderId = validatedOrder(drug);
+        RobotAssigned first = robotAssigned(orderId, "R-01", "C021-O-" + orderId);
+        arbitration.onRobotAssigned(first);
+
+        arbitration.onMissionAborted(missionAborted(first, AbortReason.OPERATOR_CANCEL));
+
+        assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.MANUAL_DELIVERY);
+        assertThat(stock.available(drug)).isEqualTo(10);
+        assertThat(timeoutAttempts(orderId)).containsExactly(0);
+        RobotAssigned candidate = robotAssigned(orderId, "R-02", "C021-P-" + orderId);
+        arbitration.onRobotAssigned(candidate);
+        assertThat(storedDecision(candidate.getEventId()).getReason()).isEqualTo("ORDER_NOT_DISPATCHABLE");
+    }
+
+    @Test
+    void replacementCandidatesAndTheReplacementTimeoutRacingOnTwoInstancesLeaveOneWinnerPerAttempt()
+            throws Exception {
+        int orders = 8;
+        String drug = stock.newDrug(false, orders * QTY);
+        List<UUID> orderIds = new ArrayList<>();
+        for (int i = 0; i < orders; i++) {
+            UUID orderId = validatedOrder(drug);
+            RobotAssigned first = robotAssigned(orderId, "R-01", "C021-R-" + orderId);
+            arbitration.onRobotAssigned(first);
+            arbitration.onMissionAborted(missionAborted(first, AbortReason.LOW_BATTERY));
+            orderIds.add(orderId);
+        }
+        try (ConfigurableApplicationContext secondInstance = startSecondInstance();
+             ExecutorService pool = Executors.newFixedThreadPool(3)) {
+            DispatchArbitrationFacade otherArbitration = secondInstance.getBean(DispatchArbitrationFacade.class);
+            for (UUID orderId : orderIds) {
+                CyclicBarrier start = new CyclicBarrier(3);
+                DispatchTimedOut timeout = scheduledTimeout(orderId, 1);
+                RobotAssigned onThisInstance = robotAssigned(orderId, "R-02", "C021-S-" + orderId);
+                RobotAssigned onTheOther = robotAssigned(orderId, "R-03", "C021-V-" + orderId);
+                List<Future<SagaOutcome>> outcomes = List.of(
+                        pool.submit(() -> {
+                            start.await();
+                            return arbitration.onDispatchTimedOut(timeout);
+                        }),
+                        pool.submit(() -> {
+                            start.await();
+                            return arbitration.onRobotAssigned(onThisInstance);
+                        }),
+                        pool.submit(() -> {
+                            start.await();
+                            return otherArbitration.onRobotAssigned(onTheOther);
+                        }));
+                for (Future<SagaOutcome> outcome : outcomes) {
+                    assertThat(outcome.get()).isNotEqualTo(SagaOutcome.DUPLICATE);
+                }
+            }
+        }
+
+        int replaced = 0;
+        for (UUID orderId : orderIds) {
+            List<String> winners = jdbc.queryForList(
+                    "SELECT outcome FROM dispatch_race WHERE order_id = ? AND attempt = 1", String.class, orderId);
+            assertThat(winners).hasSize(1);
+            OrderView order = orderFacade.get(orderId);
+            if ("ACCEPTED".equals(winners.getFirst())) {
+                replaced++;
+                assertThat(order.status()).isEqualTo(OrderStatus.ASSIGNED);
+                assertThat(decisionOutcomes(orderId)).containsExactlyInAnyOrder("ACCEPTED", "ACCEPTED", "REJECTED");
+            } else {
+                assertThat(order.status()).isEqualTo(OrderStatus.MANUAL_DELIVERY);
+                assertThat(decisionOutcomes(orderId)).containsExactlyInAnyOrder("ACCEPTED", "TIMED_OUT", "REJECTED",
+                        "REJECTED");
+            }
+        }
+        assertThat(stock.reserved(drug)).isEqualTo(replaced * QTY);
+        assertThat(stock.available(drug)).isEqualTo((orders - replaced) * QTY);
+    }
+
     private ConfigurableApplicationContext startSecondInstance() {
         return new SpringApplicationBuilder(OrderServiceApplication.class)
                 .web(WebApplicationType.NONE)
@@ -500,11 +668,35 @@ class DispatchArbitrationIT {
     }
 
     private DispatchTimedOut scheduledTimeout(UUID orderId) {
-        return jdbc.queryForObject("SELECT event_id, deadline FROM dispatch_timeout_outbox WHERE order_id = ?",
+        return scheduledTimeout(orderId, 0);
+    }
+
+    private DispatchTimedOut scheduledTimeout(UUID orderId, int attempt) {
+        return jdbc.queryForObject("SELECT event_id, deadline FROM dispatch_timeout_outbox "
+                        + "WHERE order_id = ? AND attempt = ?",
                 (row, index) -> DispatchTimedOut.newBuilder()
                         .setEventId(row.getObject("event_id", UUID.class).toString())
                         .setOccurredAt(row.getTimestamp("deadline").toInstant())
-                        .setOrderId(orderId.toString()).build(), orderId);
+                        .setOrderId(orderId.toString()).build(), orderId, attempt);
+    }
+
+    private List<Integer> timeoutAttempts(UUID orderId) {
+        return jdbc.queryForList("SELECT attempt FROM dispatch_timeout_outbox WHERE order_id = ? ORDER BY attempt",
+                Integer.class, orderId);
+    }
+
+    private void publishAsRobot(MissionAborted event, UUID orderId) throws Exception {
+        MessageProducer producer = session.createProducer(session.createTopic(Addresses.EVENTS));
+        Message message = messages.toMessage(session, event);
+        message.setStringProperty(MessageHeaders.ORDER_ID, orderId.toString());
+        message.setStringProperty(MessageHeaders.TRACE_ID, "robot-" + orderId);
+        producer.send(message);
+    }
+
+    private static MissionAborted missionAborted(RobotAssigned accepted, AbortReason reason) {
+        return MissionAborted.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(now())
+                .setOrderId(accepted.getOrderId()).setRobotId(accepted.getRobotId())
+                .setMissionId(accepted.getMissionId()).setReason(reason).build();
     }
 
     private void publishAsDispatch(RobotAssigned event, UUID orderId) throws Exception {

@@ -195,7 +195,8 @@ class DispatchTimeoutIT {
         makeOverdue(orderId);
         try (var subscription = subscribe(orderId, "DispatchTimedOut")) {
             doThrow(new IllegalStateException("crash after JMS commit")).doCallRealMethod()
-                    .when(store).markSent(orderId);
+                    .when(store).markSent(jdbc.queryForObject(
+                            "SELECT event_id FROM dispatch_timeout_outbox WHERE order_id = ?", UUID.class, orderId));
             assertThatThrownBy(relay::relayNext).hasMessageContaining("crash after JMS commit");
             assertThat(sent(orderId)).isFalse();
             Message first = subscription.consumer.receive(5_000);
