@@ -27,7 +27,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,circuitbreakers
+        include: health,info,circuitbreakers,prometheus
   endpoint:
     health:
       probes:
@@ -54,3 +54,4 @@ doserunner:
     public-paths:
       - /ui/**
       - /css/**
+      - /actuator/prometheus
