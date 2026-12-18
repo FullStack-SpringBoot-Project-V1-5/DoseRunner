@@ -37,8 +37,8 @@ class SimulationFleetTest {
         assertThat(fleet.snapshot("R-01").y()).isEqualTo(1);
         assertThat(fleet.snapshot("R-01").battery()).isEqualTo(98);
         var order = inOrder(publisher);
-        order.verify(publisher).publish(eq(new RobotTelemetry("R-01",1,0,99)),any());
-        order.verify(publisher).publish(eq(new RobotTelemetry("R-01",1,1,98)),any());
+        order.verify(publisher).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()),any());
+        order.verify(publisher).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(1).setBattery(98).build()),any());
     }
     @Test void independentRobotsAndOneWaitingSlotExecuteInOrder() {
         var first = command("R-01",1,new GridPoint(1,0));
@@ -132,7 +132,7 @@ class SimulationFleetTest {
             tick("R-01",second); // no retry until the due time
         }
         assertThat(fleet.snapshot("R-01").x()).isZero();
-        verify(publisher,times(6)).publish(eq(new RobotTelemetry("R-01",1,0,99)),any());
+        verify(publisher,times(6)).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()),any());
         reset(publisher); tick("R-01",32); tick("R-01",33);
         assertThat(fleet.snapshot("R-01").x()).isEqualTo(2);
         assertThat(fleet.snapshot("R-01").battery()).isEqualTo(98);
@@ -216,7 +216,7 @@ class SimulationFleetTest {
         fleet.accept(command("R-02",1,new GridPoint(0,1)),null,null);
         var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
         doAnswer(call -> { entered.countDown(); assertThat(release.await(3,TimeUnit.SECONDS)).isTrue(); return null; })
-                .when(publisher).publish(eq(new RobotTelemetry("R-01",1,0,99)),any());
+                .when(publisher).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()),any());
         time.set(TimeUnit.SECONDS.toNanos(1));
         try(var executor=Executors.newFixedThreadPool(2)) {
             var blocked=executor.submit(() -> fleet.tick("R-01"));

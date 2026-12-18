@@ -54,6 +54,8 @@ class OrderFacadeTest {
     private WardRepository wards;
     @Mock
     private OrderEventPublisher events;
+    @Mock
+    private DispatchTimeoutIntentFacade timeouts;
 
     private OrderFacade facade;
     private DrugEntity morphine;
@@ -62,7 +64,7 @@ class OrderFacadeTest {
     @BeforeEach
     void setUp() {
         facade = new OrderFacade(orders, drugs, stockItems, wards, new OrderBO(), new StockBO(), events,
-                Clock.fixed(NOW, ZoneOffset.UTC));
+                Clock.fixed(NOW, ZoneOffset.UTC), timeouts);
         morphine = new DrugEntity("MORPH-10", "Morphine", "INJECTION", true, NOW);
         cardio = new WardEntity("CARDIO-2", "Cardiology", 12, 3, true);
     }
@@ -133,6 +135,7 @@ class OrderFacadeTest {
         OrderView view = facade.validate(order.getId(), "u-pharma");
 
         assertThat(view.status()).isEqualTo(OrderStatus.VALIDATED);
+        verify(timeouts).record(order.getId(), NOW);
         ArgumentCaptor<OrderValidatedNotice> notice = ArgumentCaptor.forClass(OrderValidatedNotice.class);
         verify(events).publish(notice.capture());
         assertThat(notice.getValue().pharmacistId()).isEqualTo("u-pharma");
@@ -161,7 +164,7 @@ class OrderFacadeTest {
 
         OrderView view = facade.reject(order.getId(), "u-pharma", "duplicate");
 
-        assertThat(view.status()).isEqualTo(OrderStatus.REJECTED);
+        assertThat(view.status()).isEqualTo(OrderStatus.CANCELLED);
         assertThat(view.rejectReason()).isEqualTo("duplicate");
         assertThat(stock.getAvailable()).isEqualTo(10);
         assertThat(stock.getReserved()).isZero();

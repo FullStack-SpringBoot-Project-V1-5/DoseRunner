@@ -51,6 +51,21 @@ public class MedicationOrderEntity {
     @Column(name = "reject_reason", length = 512)
     private String rejectReason;
 
+    @Column(name = "robot_id", length = 64)
+    private String robotId;
+
+    @Column(name = "mission_id", length = 64)
+    private String missionId;
+
+    @Column(name = "eta_seconds")
+    private Integer etaSeconds;
+
+    @Column(name = "delivered_to", length = 64)
+    private String deliveredTo;
+
+    @Column(name = "manual_delivery_reason", length = 64)
+    private String manualDeliveryReason;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -133,6 +148,44 @@ public class MedicationOrderEntity {
 
     public void setRejectReason(String rejectReason) {
         this.rejectReason = rejectReason;
+    }
+
+    public String getRobotId() {
+        return robotId;
+    }
+
+    public String getMissionId() {
+        return missionId;
+    }
+
+    public Integer getEtaSeconds() {
+        return etaSeconds;
+    }
+
+    public void assignMission(String robotId, String missionId, Integer etaSeconds) {
+        this.robotId = robotId;
+        this.missionId = missionId;
+        this.etaSeconds = etaSeconds;
+    }
+
+    public void clearMission() {
+        assignMission(null, null, null);
+    }
+
+    public String getDeliveredTo() {
+        return deliveredTo;
+    }
+
+    public void setDeliveredTo(String deliveredTo) {
+        this.deliveredTo = deliveredTo;
+    }
+
+    public String getManualDeliveryReason() {
+        return manualDeliveryReason;
+    }
+
+    public void setManualDeliveryReason(String manualDeliveryReason) {
+        this.manualDeliveryReason = manualDeliveryReason;
     }
 
     public Instant getCreatedAt() {

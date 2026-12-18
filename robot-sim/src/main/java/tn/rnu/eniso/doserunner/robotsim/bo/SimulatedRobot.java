@@ -49,7 +49,7 @@ public final class SimulatedRobot {
         long now = clock.getAsLong();
         if (stopped || active == null || now < due) return;
         var cell = active.command().waypoints().get(index);
-        var telemetry = new RobotTelemetry(id, cell.x(), cell.y(), Math.max(0, battery - 1));
+        var telemetry = RobotTelemetry.newBuilder().setRobotId(id).setX(cell.x()).setY(cell.y()).setBattery(Math.max(0, battery - 1)).build();
         try {
             publish.accept(telemetry);
         } catch (RuntimeException error) {

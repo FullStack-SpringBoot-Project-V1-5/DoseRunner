@@ -26,10 +26,6 @@ import static tn.rnu.eniso.doserunner.order.support.AuthTokens.as;
 import static tn.rnu.eniso.doserunner.order.support.AuthTokens.nurse;
 import static tn.rnu.eniso.doserunner.order.support.AuthTokens.pharmacist;
 
-/**
- * I2: order-service accepts identity-service's JWTs and enforces the README role table.
- * Tokens come from {@code TestJwt} (same claims as identity's), so identity-service does not need to run.
- */
 @SpringBootTest
 @AutoConfigureMockMvc
 class OrderSecurityIT extends ContainersSupport {

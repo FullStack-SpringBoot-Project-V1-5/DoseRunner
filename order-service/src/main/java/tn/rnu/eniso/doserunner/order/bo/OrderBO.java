@@ -5,7 +5,6 @@ import tn.rnu.eniso.doserunner.order.dao.DrugEntity;
 import tn.rnu.eniso.doserunner.order.dao.MedicationOrderEntity;
 import tn.rnu.eniso.doserunner.order.dao.WardEntity;
 import tn.rnu.eniso.doserunner.order.shared.OrderStatus;
-import tn.rnu.eniso.doserunner.order.shared.error.IllegalOrderTransitionException;
 import tn.rnu.eniso.doserunner.order.shared.error.InvalidOrderException;
 
 import java.time.Instant;
@@ -42,7 +41,7 @@ public class OrderBO {
 
     public void validate(MedicationOrderEntity order, String pharmacistId, Instant now) {
         requirePharmacist(pharmacistId);
-        moveTo(order, OrderStatus.VALIDATED, now);
+        OrderTransitions.moveTo(order, OrderStatus.VALIDATED, now);
         order.setPharmacistId(pharmacistId);
     }
 
@@ -51,17 +50,9 @@ public class OrderBO {
         if (reason == null || reason.isBlank()) {
             throw new InvalidOrderException("A reason is required to reject an order");
         }
-        moveTo(order, OrderStatus.REJECTED, now);
+        OrderTransitions.moveTo(order, OrderStatus.CANCELLED, now);
         order.setPharmacistId(pharmacistId);
         order.setRejectReason(reason.strip());
-    }
-
-    private static void moveTo(MedicationOrderEntity order, OrderStatus next, Instant now) {
-        if (!order.getStatus().canMoveTo(next)) {
-            throw new IllegalOrderTransitionException(order.getId(), order.getStatus(), next);
-        }
-        order.setStatus(next);
-        order.setUpdatedAt(now);
     }
 
     private static void requirePharmacist(String pharmacistId) {

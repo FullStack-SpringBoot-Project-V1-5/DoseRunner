@@ -61,8 +61,8 @@ button.secondary { background: transparent; color: var(--err-text); border: 1px 
     font-weight: 600; background: var(--border); color: var(--text);
 }
 .badge.controlled { background: var(--warn-bg); color: var(--warn-text); }
-.badge.status-validated, .badge.status-completed { background: var(--ok-bg); color: var(--ok-text); }
-.badge.status-rejected { background: var(--err-bg); color: var(--err-text); }
+.badge.status-validated, .badge.status-delivered { background: var(--ok-bg); color: var(--ok-text); }
+.badge.status-cancelled { background: var(--err-bg); color: var(--err-text); }
 
 .details { display: grid; grid-template-columns: max-content 1fr; gap: 0.5rem 1.5rem; margin: 0; }
 .details dt { color: var(--muted); }
