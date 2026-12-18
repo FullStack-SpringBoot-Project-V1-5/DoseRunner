@@ -7,6 +7,7 @@
     { "name": "robotId", "type": "string" },
     { "name": "x", "type": "int" },
     { "name": "y", "type": "int" },
-    { "name": "battery", "type": "int", "doc": "Battery level in percent, 0..100." }
+    { "name": "battery", "type": "int", "doc": "Battery level in percent, 0..100." },
+    { "name": "floor", "type": ["null", "int"], "doc": "DEMO ONLY: added without a default, so a v3 reader cannot read v1 data." }
   ]
 }
