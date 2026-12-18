@@ -34,9 +34,21 @@ public class DispatchTimeoutIntentFacade {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(UUID orderId, Instant occurredAt) {
+        schedule(orderId, 0, occurredAt);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordReplacement(UUID orderId, int attempt, Instant openedAt) {
+        if (attempt < 1) {
+            throw new IllegalArgumentException("A replacement attempt starts at 1, got " + attempt);
+        }
+        schedule(orderId, attempt, openedAt);
+    }
+
+    private void schedule(UUID orderId, int attempt, Instant occurredAt) {
         Objects.requireNonNull(orderId, "orderId");
-        Instant validatedAt = Objects.requireNonNull(occurredAt, "occurredAt").truncatedTo(ChronoUnit.MILLIS);
-        Instant deadline = validatedAt.plus(delay);
+        Instant openedAt = Objects.requireNonNull(occurredAt, "occurredAt").truncatedTo(ChronoUnit.MILLIS);
+        Instant deadline = openedAt.plus(delay);
         UUID eventId = UUID.randomUUID();
         String traceId = MDC.get(TraceHeaders.MDC_TRACE_ID);
         if (traceId == null || traceId.isBlank()) {
@@ -44,8 +56,8 @@ public class DispatchTimeoutIntentFacade {
         }
         DispatchTimedOut event = DispatchTimedOut.newBuilder().setEventId(eventId.toString())
                 .setOrderId(orderId.toString()).setOccurredAt(deadline).build();
-        if (!store.record(orderId, eventId, validatedAt, deadline, traceId, codec.encode(event))) {
-            throw new IllegalStateException("Conflicting validation timestamp for timeout of order " + orderId);
+        if (!store.record(orderId, attempt, eventId, openedAt, deadline, traceId, codec.encode(event))) {
+            throw new IllegalStateException("Conflicting timeout of attempt " + attempt + " for order " + orderId);
         }
     }
 }

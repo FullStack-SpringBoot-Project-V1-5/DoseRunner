@@ -16,14 +16,16 @@ public class DispatchTimeoutStore {
         this.jdbc = jdbc;
     }
 
-    public boolean record(UUID orderId, UUID eventId, Instant validatedAt, Instant deadline,
+    public boolean record(UUID orderId, int attempt, UUID eventId, Instant openedAt, Instant deadline,
                           String traceId, byte[] payload) {
         return jdbc.update("""
-                INSERT INTO dispatch_timeout_outbox (order_id, event_id, validated_at, deadline, trace_id, payload)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT (order_id) DO UPDATE SET order_id = EXCLUDED.order_id
+                INSERT INTO dispatch_timeout_outbox (order_id, attempt, event_id, validated_at, deadline, trace_id,
+                                                     payload)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (order_id, attempt) DO UPDATE SET order_id = EXCLUDED.order_id
                 WHERE dispatch_timeout_outbox.validated_at = EXCLUDED.validated_at
-                """, orderId, eventId, Timestamp.from(validatedAt), Timestamp.from(deadline), traceId, payload) == 1;
+                """, orderId, attempt, eventId, Timestamp.from(openedAt), Timestamp.from(deadline), traceId,
+                payload) == 1;
     }
 
     public Optional<Pending> lockNext() {
@@ -35,22 +37,22 @@ public class DispatchTimeoutStore {
                 row.getString("trace_id"), row.getBytes("payload"))).stream().findFirst();
     }
 
-    public Optional<Instant> deadlineOf(UUID orderId) {
-        return jdbc.query("SELECT deadline FROM dispatch_timeout_outbox WHERE order_id = ?",
-                (row, index) -> row.getTimestamp("deadline").toInstant(), orderId).stream().findFirst();
+    public Optional<Intent> intentOf(UUID eventId) {
+        return jdbc.query("SELECT order_id, attempt, deadline FROM dispatch_timeout_outbox WHERE event_id = ?",
+                (row, index) -> new Intent(row.getObject("order_id", UUID.class), row.getInt("attempt"),
+                        row.getTimestamp("deadline").toInstant()), eventId).stream().findFirst();
     }
 
-    public Optional<Intent> intentOf(UUID orderId) {
-        return jdbc.query("SELECT event_id, deadline FROM dispatch_timeout_outbox WHERE order_id = ?",
-                (row, index) -> new Intent(row.getObject("event_id", UUID.class),
-                        row.getTimestamp("deadline").toInstant()), orderId).stream().findFirst();
+    public Optional<Integer> currentAttempt(UUID orderId) {
+        return Optional.ofNullable(jdbc.queryForObject(
+                "SELECT max(attempt) FROM dispatch_timeout_outbox WHERE order_id = ?", Integer.class, orderId));
     }
 
-    public void markSent(UUID orderId) {
-        jdbc.update("UPDATE dispatch_timeout_outbox SET sent_at = CURRENT_TIMESTAMP WHERE order_id = ?", orderId);
+    public void markSent(UUID eventId) {
+        jdbc.update("UPDATE dispatch_timeout_outbox SET sent_at = CURRENT_TIMESTAMP WHERE event_id = ?", eventId);
     }
 
     public record Pending(UUID orderId, UUID eventId, Instant deadline, String traceId, byte[] payload) { }
 
-    public record Intent(UUID eventId, Instant deadline) { }
+    public record Intent(UUID orderId, int attempt, Instant deadline) { }
 }

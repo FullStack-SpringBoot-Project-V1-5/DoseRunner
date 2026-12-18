@@ -5,13 +5,11 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tn.rnu.eniso.doserunner.contracts.events.DeliveryConfirmed;
-import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.PickupConfirmed;
 import tn.rnu.eniso.doserunner.order.bo.SagaBO;
 import tn.rnu.eniso.doserunner.order.bo.SagaStep;
 import tn.rnu.eniso.doserunner.order.bo.StockBO;
 import tn.rnu.eniso.doserunner.order.bo.StockEffect;
-import tn.rnu.eniso.doserunner.order.dao.DispatchTimeoutStore;
 import tn.rnu.eniso.doserunner.order.dao.MedicationOrderEntity;
 import tn.rnu.eniso.doserunner.order.dao.MedicationOrderRepository;
 import tn.rnu.eniso.doserunner.order.dao.ProcessedEventStore;
@@ -38,19 +36,17 @@ public class SagaFacade {
     private final MedicationOrderRepository orders;
     private final StockItemRepository stockItems;
     private final ProcessedEventStore processedEvents;
-    private final DispatchTimeoutStore dispatchTimeouts;
     private final SagaBO sagaBO;
     private final StockBO stockBO;
     private final OrderEventPublisher events;
     private final Clock clock;
 
     public SagaFacade(MedicationOrderRepository orders, StockItemRepository stockItems,
-                      ProcessedEventStore processedEvents, DispatchTimeoutStore dispatchTimeouts, SagaBO sagaBO,
+                      ProcessedEventStore processedEvents, SagaBO sagaBO,
                       StockBO stockBO, OrderEventPublisher events, Clock clock) {
         this.orders = orders;
         this.stockItems = stockItems;
         this.processedEvents = processedEvents;
-        this.dispatchTimeouts = dispatchTimeouts;
         this.sagaBO = sagaBO;
         this.stockBO = stockBO;
         this.events = events;
@@ -67,13 +63,6 @@ public class SagaFacade {
     public SagaOutcome onDeliveryConfirmed(DeliveryConfirmed event) {
         return handle(DELIVERY_CONFIRMED, event.getEventId(), event.getOrderId(),
                 (order, now) -> sagaBO.deliver(order, event.getRobotId(), event.getNurseId(), now));
-    }
-
-    @Transactional
-    public SagaOutcome onMissionAborted(MissionAborted event) {
-        return handle("MissionAborted", event.getEventId(), event.getOrderId(),
-                (order, now) -> sagaBO.abortMission(order, event.getMissionId(), event.getReason().name(),
-                        dispatchDeadlinePassed(order.getId(), now), now));
     }
 
     @Transactional
@@ -142,10 +131,6 @@ public class SagaFacade {
 
     private MedicationOrderEntity lock(UUID orderId) {
         return orders.findForUpdate(orderId).orElseThrow(() -> new NotFoundException("Order", orderId));
-    }
-
-    private boolean dispatchDeadlinePassed(UUID orderId, Instant now) {
-        return dispatchTimeouts.deadlineOf(orderId).map(deadline -> !now.isBefore(deadline)).orElse(false);
     }
 
     private static void requireActor(String actorId, String field) {

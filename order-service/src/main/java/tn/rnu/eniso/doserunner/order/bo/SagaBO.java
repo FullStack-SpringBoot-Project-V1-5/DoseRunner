@@ -91,7 +91,7 @@ public class SagaBO {
     }
 
     public SagaStep abortMission(MedicationOrderEntity order, String missionId, String reason,
-                                 boolean dispatchDeadlinePassed, Instant now) {
+                                 boolean noReplacement, Instant now) {
         requireText(MISSION_ABORTED, order, missionId, "missionId");
         String manualReason = MISSION_ABORTED_REASON_PREFIX + Objects.requireNonNull(reason, "reason");
         return switch (order.getStatus()) {
@@ -101,7 +101,7 @@ public class SagaBO {
                             + order.getMissionId());
                 }
                 order.clearMission();
-                if (dispatchDeadlinePassed) {
+                if (noReplacement) {
                     toManualDelivery(order, manualReason, now);
                     yield SagaStep.applied(StockEffect.RELEASE);
                 }

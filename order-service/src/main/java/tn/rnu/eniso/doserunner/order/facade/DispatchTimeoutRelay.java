@@ -29,7 +29,7 @@ public class DispatchTimeoutRelay {
             }
         }
         // shortcut: DB and JMS commit separately; consumers must deduplicate after broker cache expiry.
-        store.markSent(intent.orderId());
+        store.markSent(intent.eventId());
         return true;
     }
 

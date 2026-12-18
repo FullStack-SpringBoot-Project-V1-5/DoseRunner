@@ -67,7 +67,10 @@ public class SagaEventListener {
             }
             case PickupConfirmed pickup -> sagaFacade.onPickupConfirmed(pickup);
             case DeliveryConfirmed delivery -> sagaFacade.onDeliveryConfirmed(delivery);
-            case MissionAborted aborted -> sagaFacade.onMissionAborted(aborted);
+            case MissionAborted aborted -> {
+                requireHeadersBoundTo(message, aborted, aborted.getOrderId());
+                arbitrationFacade.onMissionAborted(aborted);
+            }
             case DispatchTimedOut timedOut -> {
                 requireHeadersBoundTo(message, timedOut, timedOut.getOrderId());
                 arbitrationFacade.onDispatchTimedOut(timedOut);

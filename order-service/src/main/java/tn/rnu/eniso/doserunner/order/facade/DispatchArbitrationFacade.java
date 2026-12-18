@@ -10,9 +10,12 @@ import tn.rnu.eniso.doserunner.commons.trace.TraceHeaders;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecision;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchDecisionOutcome;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
+import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.RobotAssigned;
 import tn.rnu.eniso.doserunner.contracts.messaging.AvroMessageCodec;
+import tn.rnu.eniso.doserunner.order.bo.AbortVerdict;
 import tn.rnu.eniso.doserunner.order.bo.AssignmentCandidate;
+import tn.rnu.eniso.doserunner.order.bo.DispatchAttempts;
 import tn.rnu.eniso.doserunner.order.bo.DispatchArbitrationBO;
 import tn.rnu.eniso.doserunner.order.bo.DispatchVerdict;
 import tn.rnu.eniso.doserunner.order.bo.StockBO;
@@ -47,6 +50,7 @@ public class DispatchArbitrationFacade {
 
     private static final String ROBOT_ASSIGNED = "RobotAssigned";
     private static final String DISPATCH_TIMED_OUT = "DispatchTimedOut";
+    private static final String MISSION_ABORTED = "MissionAborted";
     private static final String EVENT_ID_EXCLUDED_FROM_CONTENT = "";
 
     private final MedicationOrderRepository orders;
@@ -55,6 +59,7 @@ public class DispatchArbitrationFacade {
     private final DispatchRaceStore races;
     private final DispatchDecisionStore decisions;
     private final DispatchTimeoutStore timeouts;
+    private final DispatchTimeoutIntentFacade timeoutIntents;
     private final DispatchArbitrationBO arbitration;
     private final StockBO stockBO;
     private final AvroMessageCodec codec;
@@ -63,7 +68,7 @@ public class DispatchArbitrationFacade {
     public DispatchArbitrationFacade(MedicationOrderRepository orders, StockItemRepository stockItems,
                                      ProcessedEventStore processedEvents, DispatchRaceStore races,
                                      DispatchDecisionStore decisions, DispatchTimeoutStore timeouts,
-                                     DispatchArbitrationBO arbitration, StockBO stockBO, AvroMessageCodec codec,
+                                     DispatchTimeoutIntentFacade timeoutIntents, DispatchArbitrationBO arbitration, StockBO stockBO, AvroMessageCodec codec,
                                      Clock clock) {
         this.orders = orders;
         this.stockItems = stockItems;
@@ -71,6 +76,7 @@ public class DispatchArbitrationFacade {
         this.races = races;
         this.decisions = decisions;
         this.timeouts = timeouts;
+        this.timeoutIntents = timeoutIntents;
         this.arbitration = arbitration;
         this.stockBO = stockBO;
         this.codec = codec;
@@ -91,9 +97,9 @@ public class DispatchArbitrationFacade {
         if (inbox != InboxResult.FIRST_SEEN) {
             return duplicate(ROBOT_ASSIGNED, eventId, orderId, inbox);
         }
-        Optional<DispatchRace> race = races.find(orderId);
-        DispatchVerdict verdict = arbitration.arbitrateAssignment(order, race, candidate, now);
-        return settle(ROBOT_ASSIGNED, eventId, order, race, verdict,
+        DispatchAttempts attempts = attemptsOf(orderId);
+        DispatchVerdict verdict = arbitration.arbitrateAssignment(order, attempts, candidate, now);
+        return settle(ROBOT_ASSIGNED, eventId, order, attempts, attempts.current(), verdict,
                 new Candidate(event.getMissionId(), event.getRobotId(), fingerprint, candidate.semanticFingerprint()),
                 now);
     }
@@ -103,41 +109,68 @@ public class DispatchArbitrationFacade {
         UUID eventId = SagaEventIds.canonical(DISPATCH_TIMED_OUT, "eventId", event.getEventId());
         UUID orderId = SagaEventIds.canonical(DISPATCH_TIMED_OUT, "orderId", event.getOrderId());
         MedicationOrderEntity order = lock(orderId);
-        requireOriginalIntent(order, eventId, event.getOccurredAt());
+        DispatchTimeoutStore.Intent intent = requireScheduledIntent(order, eventId, event.getOccurredAt());
         Instant now = clock.instant();
         InboxResult inbox = processedEvents.record(eventId, DISPATCH_TIMED_OUT, orderId, fingerprintOf(event), now);
         if (inbox != InboxResult.FIRST_SEEN) {
             return duplicate(DISPATCH_TIMED_OUT, eventId, orderId, inbox);
         }
-        Optional<DispatchRace> race = races.find(orderId);
-        DispatchVerdict verdict = arbitration.arbitrateTimeout(order, race, now);
-        return settle(DISPATCH_TIMED_OUT, eventId, order, race, verdict, Candidate.NONE, now);
+        DispatchAttempts attempts = attemptsOf(orderId);
+        DispatchVerdict verdict = arbitration.arbitrateTimeout(order, attempts, intent.attempt(), now);
+        return settle(DISPATCH_TIMED_OUT, eventId, order, attempts, intent.attempt(), verdict, Candidate.NONE, now);
+    }
+
+    @Transactional
+    public SagaOutcome onMissionAborted(MissionAborted event) {
+        UUID eventId = SagaEventIds.canonical(MISSION_ABORTED, "eventId", event.getEventId());
+        UUID orderId = SagaEventIds.canonical(MISSION_ABORTED, "orderId", event.getOrderId());
+        MedicationOrderEntity order = lock(orderId);
+        Instant now = clock.instant();
+        InboxResult inbox = processedEvents.record(eventId, MISSION_ABORTED, orderId, fingerprintOf(event), now);
+        if (inbox != InboxResult.FIRST_SEEN) {
+            return duplicate(MISSION_ABORTED, eventId, orderId, inbox);
+        }
+        AbortVerdict verdict = arbitration.arbitrateAbort(order, attemptsOf(orderId), event.getMissionId(),
+                event.getRobotId(), event.getReason().name(), now);
+        if (!verdict.step().applied()) {
+            log.info("{} {} ignored for order {}: {}", MISSION_ABORTED, eventId, orderId,
+                    verdict.step().ignoredBecause());
+            return SagaOutcome.IGNORED;
+        }
+        applyStockEffect(order, verdict.step().stockEffect());
+        verdict.abortedAttempt().ifPresent(attempt -> races.markAborted(orderId, attempt, eventId, now));
+        verdict.openedAttempt().ifPresent(attempt -> timeoutIntents.recordReplacement(orderId, attempt, now));
+        log.info("{} {} applied: mission {} ({}) of order {} stopped, order is {}{}", MISSION_ABORTED, eventId,
+                event.getMissionId(), event.getReason(), orderId, order.getStatus(),
+                verdict.openedAttempt().isPresent() ? ", replacement attempt " + verdict.openedAttempt().getAsInt()
+                        + " opened" : "");
+        return SagaOutcome.APPLIED;
     }
 
     private SagaOutcome settle(String eventType, UUID causeEventId, MedicationOrderEntity order,
-                               Optional<DispatchRace> race, DispatchVerdict verdict, Candidate candidate,
+                               DispatchAttempts attempts, int attempt, DispatchVerdict verdict, Candidate candidate,
                                Instant now) {
         applyStockEffect(order, verdict.step().stockEffect());
-        Optional<UUID> decisionId = reply(causeEventId, order.getId(), race, verdict, candidate, now);
+        Optional<UUID> decisionId = reply(causeEventId, order.getId(), attempts, verdict, candidate, now);
         if (verdict.decidesTheRace()) {
             boolean accepted = verdict.winner() == DispatchRace.Winner.ACCEPTED;
-            races.record(new DispatchRace(order.getId(), verdict.winner(), causeEventId,
+            races.record(new DispatchRace(order.getId(), attempt, verdict.winner(), causeEventId,
                     accepted ? candidate.missionId() : null, accepted ? candidate.robotId() : null,
                     accepted ? candidate.fingerprint() : null, accepted ? candidate.semanticFingerprint() : null,
-                    decisionId.orElseThrow(), now));
+                    decisionId.orElseThrow(), now, null, null));
         }
-        log.info("{} {} for order {}: {}, order is {}, reply {}", eventType, causeEventId, order.getId(),
-                verdict.step().applied() ? "applied" : verdict.step().ignoredBecause(), order.getStatus(),
+        log.info("{} {} for order {} (attempt {}): {}, order is {}, reply {}", eventType, causeEventId, order.getId(),
+                attempt, verdict.step().applied() ? "applied" : verdict.step().ignoredBecause(), order.getStatus(),
                 verdict.reply());
         return verdict.step().applied() ? SagaOutcome.APPLIED : SagaOutcome.IGNORED;
     }
 
-    private Optional<UUID> reply(UUID causeEventId, UUID orderId, Optional<DispatchRace> race,
+    private Optional<UUID> reply(UUID causeEventId, UUID orderId, DispatchAttempts attempts,
                                  DispatchVerdict verdict, Candidate candidate, Instant now) {
         return switch (verdict.reply()) {
             case NONE -> Optional.empty();
             case REUSE_ACCEPTANCE -> {
-                UUID original = race.orElseThrow().decisionEventId();
+                UUID original = attempts.currentRace().orElseThrow().decisionEventId();
                 decisions.rearm(original);
                 yield Optional.of(original);
             }
@@ -184,21 +217,26 @@ public class DispatchArbitrationFacade {
         return SagaOutcome.DUPLICATE;
     }
 
-    private void requireOriginalIntent(MedicationOrderEntity order, UUID eventId, Instant occurredAt) {
-        Optional<DispatchTimeoutStore.Intent> intent = timeouts.intentOf(order.getId());
+    private DispatchTimeoutStore.Intent requireScheduledIntent(MedicationOrderEntity order, UUID eventId,
+                                                               Instant occurredAt) {
+        Optional<DispatchTimeoutStore.Intent> intent = timeouts.intentOf(eventId)
+                .filter(scheduled -> scheduled.orderId().equals(order.getId()));
         if (intent.isEmpty()) {
             if (order.getStatus() == OrderStatus.PLACED) {
                 throw new SagaEventNotApplicableYetException(DISPATCH_TIMED_OUT, order.getId(), order.getStatus());
             }
             throw new SagaEventRejectedException(DISPATCH_TIMED_OUT, order.getId(),
-                    "no dispatch timeout was scheduled for this order");
+                    "timeout " + eventId + " was not scheduled for this order");
         }
-        DispatchTimeoutStore.Intent original = intent.get();
-        if (!original.eventId().equals(eventId) || !original.deadline().equals(occurredAt)) {
+        if (!intent.get().deadline().equals(occurredAt)) {
             throw new SagaEventRejectedException(DISPATCH_TIMED_OUT, order.getId(), "timeout " + eventId + " at "
-                    + occurredAt + " does not match the scheduled timeout " + original.eventId() + " at "
-                    + original.deadline());
+                    + occurredAt + " does not match its scheduled deadline " + intent.get().deadline());
         }
+        return intent.get();
+    }
+
+    private DispatchAttempts attemptsOf(UUID orderId) {
+        return new DispatchAttempts(timeouts.currentAttempt(orderId).orElse(0), races.findAll(orderId));
     }
 
     private void applyStockEffect(MedicationOrderEntity order, StockEffect effect) {

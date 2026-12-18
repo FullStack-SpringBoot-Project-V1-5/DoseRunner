@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
+import tn.rnu.eniso.doserunner.contracts.events.AbortReason;
 import tn.rnu.eniso.doserunner.contracts.events.DispatchTimedOut;
+import tn.rnu.eniso.doserunner.contracts.events.MissionAborted;
 import tn.rnu.eniso.doserunner.contracts.events.RobotAssigned;
 import tn.rnu.eniso.doserunner.contracts.messaging.AvroJmsMessages;
 import tn.rnu.eniso.doserunner.contracts.messaging.MessageHeaders;
@@ -21,6 +23,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class SagaEventListenerTest {
@@ -95,6 +98,21 @@ class SagaEventListenerTest {
         verifyNoInteractions(arbitration, saga);
     }
 
+    @Test
+    void aMissionAbortedIsBoundToItsHeadersBeforeItReachesTheArbitration() throws Exception {
+        MissionAborted aborted = missionAborted(ORDER);
+
+        listener.onEvent(message(aborted, "MissionAborted", ORDER));
+        verify(arbitration).onMissionAborted(aborted);
+
+        Message mismatched = message(missionAborted(ORDER), "MissionAborted", OTHER_ORDER);
+        assertThatThrownBy(() -> listener.onEvent(mismatched)).isInstanceOf(SagaEventRejectedException.class);
+        Message noType = message(missionAborted(ORDER), null, ORDER);
+        assertThatThrownBy(() -> listener.onEvent(noType)).isInstanceOf(SagaEventRejectedException.class);
+        verifyNoMoreInteractions(arbitration);
+        verifyNoInteractions(saga);
+    }
+
     private Message message(org.apache.avro.specific.SpecificRecord body, String eventType, String orderId)
             throws Exception {
         Message message = mock(Message.class);
@@ -109,6 +127,12 @@ class SagaEventListenerTest {
         return RobotAssigned.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(Instant.EPOCH)
                 .setOrderId(orderId).setRobotId("R-01").setMissionId(UUID.randomUUID().toString()).setEtaSeconds(30)
                 .setPath(List.of(new GridPoint(0, 0))).build();
+    }
+
+    private static MissionAborted missionAborted(String orderId) {
+        return MissionAborted.newBuilder().setEventId(UUID.randomUUID().toString()).setOccurredAt(Instant.EPOCH)
+                .setOrderId(orderId).setRobotId("R-01").setMissionId(UUID.randomUUID().toString())
+                .setReason(AbortReason.LOW_BATTERY).build();
     }
 
     private static DispatchTimedOut dispatchTimedOut(String orderId) {
