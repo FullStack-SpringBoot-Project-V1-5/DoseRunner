@@ -84,6 +84,38 @@ public class DispatchFacade {
             return mission;
         });
     }
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Optional<Mission> assignReplacement(UUID orderId) {
+        var fleet = lockFleet();
+        var history = missions.findByOrderId(orderId);
+        var active = history.stream().filter(m -> m.getStatus() == MissionStatus.ASSIGNED).findFirst();
+        if (active.isPresent()) return active;
+        if (history.size() >= 3) return Optional.empty();
+        if (history.isEmpty() || history.stream().anyMatch(m -> m.getStatus() != MissionStatus.ABORTED))
+            throw new IllegalStateException("Replacement requires aborted mission history");
+        var excluded = holds.heldByOthers(orderId, now());
+        var candidates = fleet.stream().filter(r -> !excluded.contains(r.getId()))
+            .map(r -> new RobotCandidate(r.getId(), r.getX(), r.getY(), r.getBattery(), r.getStatus())).toList();
+        return select(candidates, properties.pharmacyX(), properties.pharmacyY()).map(selected -> {
+            var robot = fleet.stream().filter(r -> r.getId().equals(selected.id())).findFirst().orElseThrow();
+            robot.setStatus(RobotStatus.BUSY);
+            return missions.save(new Mission(UUID.randomUUID(), orderId, robot, MissionStatus.ASSIGNED));
+        });
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void abort(UUID orderId, UUID missionId, String robotId) {
+        var fleet = lockFleet();
+        var mission = missions.findById(missionId).orElseThrow();
+        entityManager.refresh(mission);
+        if (!mission.getOrderId().equals(orderId) || !mission.getRobot().getId().equals(robotId))
+            throw new IllegalArgumentException("Conflicting abort binding");
+        if (mission.getStatus() != MissionStatus.ASSIGNED) return;
+        mission.setStatus(MissionStatus.ABORTED);
+        fleet.stream().filter(r -> r.getId().equals(robotId)).findFirst().orElseThrow().setStatus(RobotStatus.OFFLINE);
+        entityManager.flush();
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public EtaReply getEta(EtaRequest request) {
         var order = validate(request.getOrder(), request.getDestination());

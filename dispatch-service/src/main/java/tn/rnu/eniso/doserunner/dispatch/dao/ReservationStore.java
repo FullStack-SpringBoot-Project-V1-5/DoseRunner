@@ -33,7 +33,7 @@ public class ReservationStore {
 
     public boolean blocked(UUID order) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM dispatch_order_outcome "
-            + "WHERE order_id = ? AND outcome <> 'ACCEPTED')", Boolean.class, order));
+            + "WHERE decision_id = (SELECT decision_id FROM dispatch_order_outcome WHERE order_id = ? ORDER BY ordinal DESC LIMIT 1) AND outcome <> 'ACCEPTED')", Boolean.class, order));
     }
 
     public void release(UUID order) {

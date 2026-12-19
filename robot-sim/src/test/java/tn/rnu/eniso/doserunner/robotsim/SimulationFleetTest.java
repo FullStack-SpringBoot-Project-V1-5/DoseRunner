@@ -12,13 +12,14 @@ import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
 import tn.rnu.eniso.doserunner.contracts.robot.*;
 import tn.rnu.eniso.doserunner.robotsim.facade.SimulationFleet;
 import tn.rnu.eniso.doserunner.robotsim.messaging.TelemetryPublisher;
+import tn.rnu.eniso.doserunner.robotsim.messaging.MissionAbortedPublisher;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SimulationFleetTest {
     final AtomicLong time = new AtomicLong();
     final TelemetryPublisher publisher = mock(TelemetryPublisher.class);
-    final SimulationFleet fleet = new SimulationFleet(publisher, time::get, 0, 0, false);
+    final SimulationFleet fleet = new SimulationFleet(publisher, mock(MissionAbortedPublisher.class), time::get, 0, 0, false);
     static MissionCommand command(String robot, int seq, GridPoint... points) {
         return new MissionCommand(UUID.randomUUID().toString(), robot, UUID.randomUUID().toString(), seq,
                 new ArrayList<>(List.of(points)), "C1", Instant.now());
@@ -100,7 +101,7 @@ class SimulationFleetTest {
             }
             return null;
         }).when(publisher).publish(any(),any());
-        var real=new SimulationFleet(publisher,System::nanoTime,0,0,true);
+        var real=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),System::nanoTime,0,0,true);
         try(var closer=Executors.newSingleThreadExecutor()) {
             real.start();
             real.accept(command("R-01",1,new GridPoint(1,0),new GridPoint(2,0)),null,null);
@@ -137,19 +138,23 @@ class SimulationFleetTest {
         assertThat(fleet.snapshot("R-01").x()).isEqualTo(2);
         assertThat(fleet.snapshot("R-01").battery()).isEqualTo(98);
     }
-    @Test void batteryFloorsAtZeroAndRestartLosesHistory() {
+    @Test void breakdownStopsAtFourAndRestartLosesHistory() {
         var points=new GridPoint[101]; for(int i=0;i<101;i++) points[i]=new GridPoint(i+1,0);
         var c=command("R-01",1,points); fleet.accept(c,null,null);
         for(int i=1;i<=101;i++) tick("R-01",i);
-        assertThat(fleet.snapshot("R-01").battery()).isZero();
-        var restarted=new SimulationFleet(publisher,System::nanoTime,0,0,false);
+        assertThat(fleet.snapshot("R-01").battery()).isEqualTo(4);
+        assertThat(fleet.snapshot("R-01").x()).isEqualTo(96);
+        assertThat(fleet.snapshot("R-01").disabled()).isTrue();
+        var restarted=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),System::nanoTime,0,0,false);
         try {
             assertThat(restarted.accept(c,null,null)).isTrue();
             assertThat(restarted.snapshot("R-01").battery()).isEqualTo(100);
+            assertThat(restarted.snapshot("R-01").disabled()).isFalse();
+            assertThat(restarted.snapshot("R-01").abortedMissions()).isEmpty();
         } finally { restarted.close(); }
     }
     @Test void configuredPharmacyAndShutdown() {
-        var custom=new SimulationFleet(publisher,time::get,3,4,false);
+        var custom=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),time::get,3,4,false);
         custom.accept(command("R-01",1,new GridPoint(4,4)),null,null);
         assertThat(custom.snapshot("R-01").x()).isEqualTo(3);
         custom.close(); time.set(TimeUnit.SECONDS.toNanos(2)); custom.tick("R-01"); verifyNoInteractions(publisher);
@@ -231,7 +236,7 @@ class SimulationFleetTest {
     @Test void realSchedulerMovesAtOneCellPerSecond() throws Exception {
         var times=new CopyOnWriteArrayList<Long>(); var done=new CountDownLatch(3);
         doAnswer(call -> { times.add(System.nanoTime()); done.countDown(); return null; }).when(publisher).publish(any(),any());
-        var real=new SimulationFleet(publisher,System::nanoTime,0,0,true);
+        var real=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),System::nanoTime,0,0,true);
         try {
             real.start(); long start=System.nanoTime();
             real.accept(command("R-01",1,new GridPoint(1,0),new GridPoint(2,0),new GridPoint(3,0)),null,null);

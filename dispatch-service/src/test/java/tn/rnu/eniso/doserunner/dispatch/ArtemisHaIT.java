@@ -77,7 +77,7 @@ class ArtemisHaIT {
                         assertThat(management(control, "queue." + queue, "durable")).isEqualTo(true);
                     }
                     assertThat(management(control, "queue.dispatch-service", "filter"))
-                        .isEqualTo("eventType IN ('OrderValidated', 'DispatchDecision')");
+                        .isEqualTo("eventType IN ('OrderValidated', 'DispatchDecision', 'MissionAborted')");
                     for (String address : new String[]{"doserunner.events", "robot.commands", "robot.telemetry"}) {
                         ArtemisBrokerIT.assertRetrySettings(management(control, "broker", "getAddressSettingsAsJSON", address).toString());
                     }
@@ -158,6 +158,10 @@ class ArtemisHaIT {
             try (var factory = new ActiveMQConnectionFactory(restartedUrl.replace("reconnectAttempts=-1", "reconnectAttempts=0"))) {
                 assertThatThrownBy(() -> factory.createConnection("c018", "wrong")).isInstanceOf(JMSException.class);
             }
+            // Only this disposable primary is killed; the same management URL must reach the promoted backup.
+            docker.killContainerCmd(primary.getContainerId()).exec();
+            Thread.sleep(3000);
+            verifyContainerClient(network);
         }
     }
 
@@ -182,14 +186,17 @@ class ArtemisHaIT {
             }
         }
         Path probe = packaged.getParent().resolve("test-classes/tn/rnu/eniso/doserunner/dispatch/HaClientProbe.class");
+        Path dlqReader = packaged.getParent().resolve("classes/tn/rnu/eniso/doserunner/dispatch/messaging/DlqManagementReader.class");
         try (var client = new GenericContainer<>("eclipse-temurin:25.0.5_8-jre")
                 .withNetwork(network)
                 .withCopyFileToContainer(MountableFile.forHostPath(libraries), "/probe/lib")
                 .withCopyFileToContainer(MountableFile.forHostPath(probe), "/probe/tn/rnu/eniso/doserunner/dispatch/HaClientProbe.class")
+                .withCopyFileToContainer(MountableFile.forHostPath(dlqReader), "/probe/tn/rnu/eniso/doserunner/dispatch/messaging/DlqManagementReader.class")
                 .withCommand("java", "-cp", "/probe:/probe/lib/*", HaClientProbe.class.getName())
                 .withStartupCheckStrategy(new OneShotStartupCheckStrategy().withTimeout(Duration.ofSeconds(45)))) {
             client.start();
             assertThat(client.getLogs()).contains("C018_NETWORK_CLIENT_OK");
+            assertThat(client.getLogs()).contains("C022_HA_DLQ_OK");
             System.out.println(client.getLogs());
         }
     }

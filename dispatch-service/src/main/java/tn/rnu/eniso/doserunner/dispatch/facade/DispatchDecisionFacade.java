@@ -39,7 +39,7 @@ public class DispatchDecisionFacade {
                 || event.getRobotId() == null || event.getRobotId().isBlank())
             throw new IllegalArgumentException("Invalid decision mission binding");
         if (accepted ? event.getReason() != null : timeout ? !"DISPATCH_TIMEOUT".equals(event.getReason())
-                : !java.util.Set.of("DISPATCH_TIMEOUT", "OTHER_ASSIGNMENT_ACCEPTED", "ORDER_NOT_DISPATCHABLE")
+                : !java.util.Set.of("DISPATCH_TIMEOUT", "OTHER_ASSIGNMENT_ACCEPTED", "ORDER_NOT_DISPATCHABLE", "REPLACEMENT_LIMIT_REACHED")
                     .contains(Objects.requireNonNullElse(event.getReason(), "")))
             throw new IllegalArgumentException("Invalid dispatch decision reason");
         String hash;
@@ -52,33 +52,51 @@ public class DispatchDecisionFacade {
             return;
         }
         var candidate = store.candidate(orderId);
-        if (candidate.isPresent() && candidate.get().state().equals("LEGACY_RECONCILE"))
+        if (candidate.filter(c -> c.state().equals("LEGACY_RECONCILE")).isPresent())
             throw new IllegalStateException("Legacy mission requires operator reconciliation");
-        if (!timeout) {
-            var bound = candidate.orElseThrow(() -> new IllegalArgumentException("Unknown assignment decision"));
-            if (!bound.missionId().equals(missionId) || !bound.robotId().equals(event.getRobotId())
-                    || !bound.assignmentEventId().equals(causeId))
-                throw new IllegalArgumentException("Conflicting assignment decision binding");
-        }
         var previous = store.outcome(orderId);
+        if (!timeout) {
+            var bound = store.proposal(causeId);
+            if (bound.isEmpty()) {
+                if ("OTHER_ASSIGNMENT_ACCEPTED".equals(event.getReason()) && previous.isPresent()
+                    && previous.get().outcome().equals("ACCEPTED") && !previous.get().causeId().equals(causeId)
+                    && !Objects.equals(previous.get().missionId(), missionId)) {
+                    store.recordEvent(eventId, orderId, hash); return;
+                }
+                throw new IllegalArgumentException("Unknown assignment decision");
+            }
+            if (!bound.get().missionId().equals(missionId) || !bound.get().robotId().equals(event.getRobotId()))
+                throw new IllegalArgumentException("Conflicting assignment decision binding");
+            var current = candidate.orElseThrow();
+            if (current.state().equals("LEGACY_RECONCILE")) throw new IllegalStateException("Legacy mission requires reconciliation");
+            if (!current.assignmentEventId().equals(causeId) || store.aborted(missionId)) {
+                store.recordEvent(eventId, orderId, hash); return;
+            }
+            if ("OTHER_ASSIGNMENT_ACCEPTED".equals(event.getReason()) && previous.isPresent()
+                    && previous.get().outcome().equals("ACCEPTED") && store.aborted(previous.get().missionId())) {
+                store.repropose(orderId, codec);
+                store.recordEvent(eventId, orderId, hash); return;
+            }
+        }
         if (previous.isPresent()) {
             var old = previous.get();
             boolean same = old.outcome().equals(event.getOutcome().name()) && old.causeId().equals(causeId)
                 && Objects.equals(old.missionId(), missionId) && Objects.equals(old.robotId(), event.getRobotId())
                 && Objects.equals(old.reason(), event.getReason());
+            boolean recovering = old.outcome().equals("ACCEPTED") && store.aborted(old.missionId());
             boolean timeoutRejection = "DISPATCH_TIMEOUT".equals(old.reason()) && "DISPATCH_TIMEOUT".equals(event.getReason())
-                && !old.outcome().equals("ACCEPTED") && !accepted
-                && (old.outcome().equals("TIMED_OUT") != timeout);
-            if (!same && !timeoutRejection) throw new IllegalArgumentException("Conflicting authoritative dispatch outcomes");
-        } else {
-            store.recordOutcome(orderId, new DispatchMessageStore.Outcome(event.getOutcome().name(), eventId, causeId,
-                missionId, event.getRobotId(), event.getReason()));
-            if (accepted) {
-                store.accept(orderId, eventId);
-            } else {
-                store.suppress(orderId);
-                dispatch.releaseUnaccepted(orderId, candidate.map(DispatchMessageStore.Candidate::missionId).orElse(null));
-            }
+                && !old.outcome().equals("ACCEPTED") && !accepted && (old.outcome().equals("TIMED_OUT") != timeout);
+            if (same || timeoutRejection) { store.recordEvent(eventId, orderId, hash); return; }
+            if (!recovering) throw new IllegalArgumentException("Conflicting authoritative dispatch outcomes");
+        }
+        store.recordOutcome(orderId, new DispatchMessageStore.Outcome(event.getOutcome().name(), eventId, causeId,
+            missionId, event.getRobotId(), event.getReason()));
+        if (accepted) store.accept(orderId, eventId);
+        else {
+            store.stopRecovery(orderId);
+            store.suppress(orderId);
+            var active = candidate.filter(c -> !store.aborted(c.missionId()));
+            dispatch.releaseUnaccepted(orderId, active.map(DispatchMessageStore.Candidate::missionId).orElse(null));
         }
         store.recordEvent(eventId, orderId, hash);
     }
