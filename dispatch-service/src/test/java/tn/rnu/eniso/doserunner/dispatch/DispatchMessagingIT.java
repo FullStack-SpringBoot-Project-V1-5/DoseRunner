@@ -44,6 +44,7 @@ class DispatchMessagingIT {
     @Autowired DispatchMessageStore store;
     @Autowired DispatchDecisionFacade decisions;
     @Autowired MissionAbortFacade aborts;
+    @Autowired MissionCompletionFacade completions;
     @Autowired org.springframework.core.env.Environment environment;
     @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
     tn.rnu.eniso.doserunner.dispatch.bo.RoutePlanner routes;
@@ -516,6 +517,49 @@ class DispatchMessagingIT {
             var commands=session.createConsumer(session.createQueue(Addresses.ROBOT_COMMANDS),"orderId='"+e.getOrderId()+"'")) {
             c.start(); assertThat(commands.receive(5000)).isNotNull(); assertThat(commands.receive(500)).isNull();
         }
+    }
+    @Test void deliveryOverRealBrokerCompletesMissionAndFreesRobotForLaterOrders() throws Exception {
+        var robots = new java.util.ArrayList<String>();
+        for (int i = 0; i < 3; i++) {
+            facade.process(OrderValidatedListenerTest.event(), "c-complete");
+            acceptAll();
+            robots.add(latestAssignment().getRobotId());
+        }
+        assertThat(robots).containsExactlyInAnyOrder("R-01", "R-02", "R-03");
+        var exhausted = OrderValidatedListenerTest.event();
+        assertThatThrownBy(() -> facade.process(exhausted, "c-complete")).isInstanceOf(RuntimeException.class);
+
+        var first = codec.decode(jdbc.queryForObject("SELECT assigned FROM dispatch_outbox ORDER BY id LIMIT 1",
+            byte[].class), RobotAssigned.class);
+        var delivered = DeliveryConfirmed.newBuilder().setEventId(UUID.randomUUID().toString())
+            .setOccurredAt(java.time.Instant.now()).setOrderId(first.getOrderId()).setRobotId(first.getRobotId())
+            .setNurseId("demo-nurse").build();
+        int inbox = count("dispatch_inbox");
+        try (var c = factory.createConnection(); var s = c.createSession();
+             var p = s.createProducer(s.createTopic(Addresses.EVENTS))) {
+            for (int copy = 0; copy < 2; copy++) {
+                var m = messages.toMessage(s, delivered);
+                m.setStringProperty(MessageHeaders.ORDER_ID, delivered.getOrderId());
+                m.setStringProperty(MessageHeaders.TRACE_ID, "c-complete");
+                p.send(m);
+            }
+        }
+        until(() -> "COMPLETED".equals(jdbc.queryForObject("SELECT status FROM missions WHERE order_id = ?::uuid",
+            String.class, first.getOrderId())));
+        until(() -> count("dispatch_inbox") == inbox + 1);
+        assertThat(jdbc.queryForObject("SELECT status FROM robots WHERE id = ?", String.class, first.getRobotId()))
+            .isEqualTo("IDLE");
+
+        var next = OrderValidatedListenerTest.event();
+        facade.process(next, "c-complete");
+        acceptAll();
+        assertThat(latestAssignment().getRobotId()).isEqualTo(first.getRobotId());
+
+        var wrongRobot = DeliveryConfirmed.newBuilder(delivered).setEventId(UUID.randomUUID().toString())
+            .setOrderId(next.getOrderId()).setRobotId("R-99").build();
+        assertThatThrownBy(() -> completions.process(wrongRobot)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(jdbc.queryForObject("SELECT status FROM missions WHERE order_id = ?::uuid", String.class,
+            next.getOrderId())).isEqualTo("ASSIGNED");
     }
     @Test void brokerFilterPreventsUnrelatedEventsEnteringDispatchQueue() throws Exception {
         String probe=UUID.randomUUID().toString();

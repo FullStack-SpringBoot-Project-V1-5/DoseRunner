@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Objects;
 import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
 
-/** Inactive adapter: no Spring bean until Chouket supplies and verifies the real FFM binding. */
 public final class NativeRoutePlanner implements RoutePlanner {
     /** Proposed plain-Java boundary: trimmed x,y pairs; empty means no path; native failures throw. */
     @FunctionalInterface

@@ -35,11 +35,10 @@ class CredentialPolicyTest {
     }
 
     @Test
-    void checkListsEveryBrokenRule() {
-        assertThatThrownBy(() -> policy.check("x", "nodigits"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("username must be")
-                .hasMessageContaining("letters and digits");
+    void violationsListEveryBrokenRule() {
+        assertThat(policy.violations("x", "nodigits"))
+                .anySatisfy(v -> assertThat(v).contains("username must be"))
+                .anySatisfy(v -> assertThat(v).contains("letters and digits"));
     }
 
     @Test

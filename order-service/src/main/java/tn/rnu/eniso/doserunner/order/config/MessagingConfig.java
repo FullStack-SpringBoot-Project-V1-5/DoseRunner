@@ -7,7 +7,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jms.config.DefaultJmsListenerContainerFactory;
-import org.springframework.jms.core.JmsTemplate;
 import tn.rnu.eniso.doserunner.contracts.messaging.AvroJmsMessages;
 import tn.rnu.eniso.doserunner.contracts.messaging.AvroMessageCodec;
 
@@ -15,7 +14,6 @@ import tn.rnu.eniso.doserunner.contracts.messaging.AvroMessageCodec;
 @EnableConfigurationProperties(SagaListenerProperties.class)
 public class MessagingConfig {
 
-    public static final String EVENTS_JMS_TEMPLATE = "eventsJmsTemplate";
     public static final String SAGA_LISTENER_FACTORY = "sagaListenerFactory";
 
     private static final Logger log = LoggerFactory.getLogger(MessagingConfig.class);
@@ -41,14 +39,5 @@ public class MessagingConfig {
         factory.setErrorHandler(error -> log.warn("Saga event rolled back, the broker redelivers it: {}",
                 error.getMessage()));
         return factory;
-    }
-
-    @Bean(EVENTS_JMS_TEMPLATE)
-    public JmsTemplate eventsJmsTemplate(ConnectionFactory connectionFactory) {
-        JmsTemplate template = new JmsTemplate(connectionFactory);
-        template.setPubSubDomain(true);
-        template.setExplicitQosEnabled(true);
-        template.setDeliveryPersistent(true);
-        return template;
     }
 }

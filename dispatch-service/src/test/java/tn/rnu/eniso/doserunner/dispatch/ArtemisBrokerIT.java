@@ -40,7 +40,7 @@ class ArtemisBrokerIT {
                     assertBinding(session, queue, Addresses.EVENTS, "MULTICAST");
                 }
                 assertThat(management(session, "queue." + Addresses.QUEUE_DISPATCH_SERVICE, "filter"))
-                        .isEqualTo("eventType IN ('OrderValidated', 'DispatchDecision', 'MissionAborted')");
+                        .isEqualTo("eventType IN ('OrderValidated', 'DispatchDecision', 'MissionAborted', 'DeliveryConfirmed')");
                 assertBinding(session, Addresses.QUEUE_DISPATCH_TELEMETRY, Addresses.ROBOT_TELEMETRY, "MULTICAST");
                 assertBinding(session, Addresses.ROBOT_COMMANDS, Addresses.ROBOT_COMMANDS, "ANYCAST");
                 assertBinding(session, Addresses.DLQ, Addresses.DLQ, "ANYCAST");

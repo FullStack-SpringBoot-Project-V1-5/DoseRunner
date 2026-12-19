@@ -6,6 +6,11 @@ spring:
     url: jdbc:postgresql://localhost:5432/custody
     username: custody
     password: custody
+  artemis:
+    mode: native
+    broker-url: ${SPRING_ARTEMIS_BROKER_URL:tcp://localhost:61616?reconnectAttempts=-1&initialConnectAttempts=0}
+    user: ${SPRING_ARTEMIS_USER:artemis}
+    password: ${SPRING_ARTEMIS_PASSWORD:artemis}
   jpa:
     open-in-view: false
     hibernate:
@@ -24,6 +29,8 @@ doserunner:
       - /ui/**          # audit page stays open until the UI gets its own login (team decision pending)
 
 custody:
+  messaging:
+    listener-enabled: ${CUSTODY_LISTENER_ENABLED:true}
   signing:
     key-file: ${CUSTODY_SIGNING_KEY_FILE:secrets/custody-ed25519.sk}
     generate-if-missing: true

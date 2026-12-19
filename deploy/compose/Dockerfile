@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # One Dockerfile for every Spring Boot module:  docker build --build-arg MODULE=order-service -f deploy/compose/Dockerfile .
-# Services that call native code (custody now, dispatch once it uses libroute) use ./Dockerfile.native instead.
+# Services that call native code (custody: libsodium, dispatch: libroute) use ./Dockerfile.native instead.
 
 FROM maven:3.9.16-eclipse-temurin-25 AS build
 WORKDIR /src

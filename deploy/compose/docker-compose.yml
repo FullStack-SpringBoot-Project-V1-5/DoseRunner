@@ -10,7 +10,7 @@ name: doserunner
 x-service-env: &service-env
   SPRING_PROFILES_ACTIVE: prod            # JSON logs (commons/logback-spring.xml)
   SPRING_ARTEMIS_MODE: native
-  SPRING_ARTEMIS_BROKER_URL: tcp://artemis:61616
+  SPRING_ARTEMIS_BROKER_URL: tcp://artemis:61616?reconnectAttempts=-1&initialConnectAttempts=0&retryInterval=1000&retryIntervalMultiplier=2&maxRetryInterval=10000
   SPRING_ARTEMIS_USER: ${ARTEMIS_USER:-artemis}
   SPRING_ARTEMIS_PASSWORD: ${ARTEMIS_PASSWORD:-artemis}
   # commons/sec: where resource servers fetch identity's public key (active once a service adds the security starter)
@@ -36,11 +36,15 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:-identity}
+      ORDERS_DB_PASSWORD: ${ORDERS_DB_PASSWORD:-orders}
+      FLEET_DB_PASSWORD: ${FLEET_DB_PASSWORD:-fleet}
+      CUSTODY_DB_PASSWORD: ${CUSTODY_DB_PASSWORD:-custody}
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./postgres/init-databases.sh:/docker-entrypoint-initdb.d/10-init-databases.sh:ro
     ports:
-      - "5432:5432"
+      - "${POSTGRES_HOST_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
       interval: 5s
@@ -54,6 +58,7 @@ services:
     volumes:
       - ../artemis/broker.xml:/var/lib/artemis-instance/etc-override/broker.xml:ro
       - ../artemis/start-broker.sh:/opt/doserunner/start-broker.sh:ro
+      - artemis-instance:/var/lib/artemis-instance
     environment:
       ARTEMIS_USER: ${ARTEMIS_USER:-artemis}
       ARTEMIS_PASSWORD: ${ARTEMIS_PASSWORD:-artemis}
@@ -89,6 +94,7 @@ services:
       <<: *service-env
       SERVER_PORT: 8082
       DOSERUNNER_ORDER_FLEET_HOST: dispatch-service
+      DOSERUNNER_ORDER_DISPATCHTIMEOUT_DELAY: ${ORDER_DISPATCH_TIMEOUT:-PT120S}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orders
       SPRING_DATASOURCE_USERNAME: orders
       SPRING_DATASOURCE_PASSWORD: ${ORDERS_DB_PASSWORD:-orders}
@@ -102,6 +108,8 @@ services:
       <<: *service-env
       SERVER_PORT: 8083
       DISPATCH_GRPC_ADDRESS: 0.0.0.0
+      DISPATCH_ROUTING_PLANNER: ${DISPATCH_ROUTING_PLANNER:-native}
+      DISPATCH_STRATEGY: ${DISPATCH_STRATEGY:-v1}
       DISPATCH_PHARMACY_X: ${DISPATCH_PHARMACY_X:-0}
       DISPATCH_PHARMACY_Y: ${DISPATCH_PHARMACY_Y:-0}
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/fleet
@@ -137,6 +145,7 @@ services:
       SERVER_PORT: 8085
       SIM_PHARMACY_X: ${DISPATCH_PHARMACY_X:-0}
       SIM_PHARMACY_Y: ${DISPATCH_PHARMACY_Y:-0}
+      SIM_CONTROL_ENABLED: ${SIM_CONTROL_ENABLED:-true}   # dev-only fault injection: POST /sim/robots/{id}/battery?level=3
     ports: ["8085:8085"]
 
 secrets:
@@ -145,4 +154,5 @@ secrets:
 
 volumes:
   pgdata:
+  artemis-instance:
   custody-keys:

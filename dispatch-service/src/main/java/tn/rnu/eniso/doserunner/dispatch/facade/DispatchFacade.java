@@ -116,6 +116,28 @@ public class DispatchFacade {
         entityManager.flush();
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean complete(UUID orderId, String robotId) {
+        var fleet = lockFleet();
+        var history = missions.findByOrderId(orderId);
+        var active = history.stream().filter(m -> m.getStatus() == MissionStatus.ASSIGNED).findFirst();
+        if (active.isEmpty()) {
+            if (history.stream().anyMatch(m -> m.getStatus() == MissionStatus.COMPLETED
+                    && m.getRobot().getId().equals(robotId))) return false;
+            throw new IllegalStateException("No active mission to complete for order " + orderId);
+        }
+        var mission = active.get();
+        if (!mission.getRobot().getId().equals(robotId))
+            throw new IllegalArgumentException("Delivery robot does not match the active mission");
+        mission.setStatus(MissionStatus.COMPLETED);
+        entityManager.flush();
+        var robot = fleet.stream().filter(r -> r.getId().equals(robotId)).findFirst().orElseThrow();
+        boolean busy = missions.findByStatusOrderByIdAsc(MissionStatus.ASSIGNED).stream()
+            .anyMatch(other -> other.getRobot().getId().equals(robotId));
+        if (!busy && robot.getStatus() == RobotStatus.BUSY) robot.setStatus(RobotStatus.IDLE);
+        return true;
+    }
+
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public EtaReply getEta(EtaRequest request) {
         var order = validate(request.getOrder(), request.getDestination());

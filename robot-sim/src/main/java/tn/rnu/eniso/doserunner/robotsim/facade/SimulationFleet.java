@@ -91,6 +91,12 @@ public class SimulationFleet {
         return robot;
     }
     public SimulatedRobot.Snapshot snapshot(String id) { return robot(id).snapshot(); }
+    public SimulatedRobot.Snapshot setBattery(String id, int level) {
+        var robot = robot(id);
+        robot.setBattery(level);
+        org.slf4j.LoggerFactory.getLogger(SimulationFleet.class).warn("Operator control: battery of {} forced to {}", id, level);
+        return robot.snapshot();
+    }
     @PreDestroy public void close() {
         closed = true;
         if (executor != null) executor.shutdownNow();

@@ -31,6 +31,7 @@ import tn.rnu.eniso.doserunner.contracts.messaging.*;
 import tn.rnu.eniso.doserunner.order.dao.DispatchTimeoutStore;
 import tn.rnu.eniso.doserunner.order.facade.*;
 import tn.rnu.eniso.doserunner.order.messaging.DispatchTimeoutPublisher;
+import tn.rnu.eniso.doserunner.order.support.ContainersSupport;
 import tn.rnu.eniso.doserunner.order.support.TestStock;
 import tn.rnu.eniso.doserunner.testsupport.TestJwtConfiguration;
 
@@ -54,7 +55,7 @@ class DispatchTimeoutIT {
     @ServiceConnection
     static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:16.16");
     @ServiceConnection
-    static final ArtemisContainer ARTEMIS = new ArtemisContainer("apache/activemq-artemis:2.44.0");
+    static final ArtemisContainer ARTEMIS = ContainersSupport.newBrokerWithDeployedConfiguration();
     static { POSTGRES.start(); ARTEMIS.start(); }
 
     @Autowired OrderFacade orders;
@@ -239,7 +240,10 @@ class DispatchTimeoutIT {
 
     private UUID place() {
         String drug = new TestStock(jdbc).newDrug(false, 2);
-        return orders.place(new PlaceOrderCommand("C014-SYNTHETIC", drug, 1, "ER", null), "test-nurse").id();
+        UUID id = orders.place(new PlaceOrderCommand("C014-SYNTHETIC", drug, 1, "ER", null), "test-nurse").id();
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).until(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM order_event_outbox WHERE order_id = ? AND sent_at IS NULL", Integer.class, id) == 0);
+        return id;
     }
 
     private UUID validated() {

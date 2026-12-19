@@ -16,7 +16,6 @@ import tn.rnu.eniso.doserunner.order.dao.ProcessedEventStore;
 import tn.rnu.eniso.doserunner.order.dao.StockItemEntity;
 import tn.rnu.eniso.doserunner.order.dao.StockItemRepository;
 import tn.rnu.eniso.doserunner.order.messaging.DeliveryConfirmedNotice;
-import tn.rnu.eniso.doserunner.order.messaging.OrderEventPublisher;
 import tn.rnu.eniso.doserunner.order.messaging.PickupConfirmedNotice;
 import tn.rnu.eniso.doserunner.order.shared.error.InvalidOrderException;
 import tn.rnu.eniso.doserunner.order.shared.error.NotFoundException;
@@ -38,12 +37,12 @@ public class SagaFacade {
     private final ProcessedEventStore processedEvents;
     private final SagaBO sagaBO;
     private final StockBO stockBO;
-    private final OrderEventPublisher events;
+    private final OrderEventOutbox events;
     private final Clock clock;
 
     public SagaFacade(MedicationOrderRepository orders, StockItemRepository stockItems,
                       ProcessedEventStore processedEvents, SagaBO sagaBO,
-                      StockBO stockBO, OrderEventPublisher events, Clock clock) {
+                      StockBO stockBO, OrderEventOutbox events, Clock clock) {
         this.orders = orders;
         this.stockItems = stockItems;
         this.processedEvents = processedEvents;
@@ -72,7 +71,7 @@ public class SagaFacade {
         Instant now = clock.instant();
         applyStockEffect(order, sagaBO.confirmPickup(order, robotId, now));
         UUID eventId = recordOwnEvent(PICKUP_CONFIRMED, orderId, now);
-        events.publish(new PickupConfirmedNotice(eventId, orderId, robotId, pharmacistId, now));
+        events.stage(new PickupConfirmedNotice(eventId, orderId, robotId, pharmacistId, now));
         log.info("Order {} handed to robot {} by pharmacist {}", orderId, robotId, pharmacistId);
         return OrderView.from(order);
     }
@@ -84,7 +83,7 @@ public class SagaFacade {
         Instant now = clock.instant();
         applyStockEffect(order, sagaBO.confirmDelivery(order, robotId, nurseId, now));
         UUID eventId = recordOwnEvent(DELIVERY_CONFIRMED, orderId, now);
-        events.publish(new DeliveryConfirmedNotice(eventId, orderId, robotId, nurseId, now));
+        events.stage(new DeliveryConfirmedNotice(eventId, orderId, robotId, nurseId, now));
         log.info("Order {} received from robot {} by nurse {}", orderId, robotId, nurseId);
         return OrderView.from(order);
     }

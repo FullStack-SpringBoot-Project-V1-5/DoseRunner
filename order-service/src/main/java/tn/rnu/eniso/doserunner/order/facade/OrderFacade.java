@@ -18,7 +18,6 @@ import tn.rnu.eniso.doserunner.order.dao.StockItemRepository;
 import tn.rnu.eniso.doserunner.order.dao.WardEntity;
 import tn.rnu.eniso.doserunner.order.dao.WardRepository;
 import tn.rnu.eniso.doserunner.order.messaging.DeliveryDestination;
-import tn.rnu.eniso.doserunner.order.messaging.OrderEventPublisher;
 import tn.rnu.eniso.doserunner.order.messaging.OrderPlacedNotice;
 import tn.rnu.eniso.doserunner.order.messaging.OrderValidatedNotice;
 import tn.rnu.eniso.doserunner.order.shared.OrderStatus;
@@ -42,12 +41,12 @@ public class OrderFacade {
     private final WardRepository wards;
     private final OrderBO orderBO;
     private final StockBO stockBO;
-    private final OrderEventPublisher events;
+    private final OrderEventOutbox events;
     private final DispatchTimeoutIntentFacade timeouts;
     private final Clock clock;
 
     public OrderFacade(MedicationOrderRepository orders, DrugRepository drugs, StockItemRepository stockItems,
-                       WardRepository wards, OrderBO orderBO, StockBO stockBO, OrderEventPublisher events,
+                       WardRepository wards, OrderBO orderBO, StockBO stockBO, OrderEventOutbox events,
                        Clock clock, DispatchTimeoutIntentFacade timeouts) {
         this.orders = orders;
         this.drugs = drugs;
@@ -73,7 +72,7 @@ public class OrderFacade {
                 .orElseThrow(() -> new InsufficientStockException(drug.getCode(), command.qty(), 0));
         stockBO.reserve(stock, order.getQty());
         MedicationOrderEntity saved = orders.save(order);
-        events.publish(new OrderPlacedNotice(saved.getId(), saved.getPatientRef(), saved.getDrugCode(),
+        events.stage(new OrderPlacedNotice(saved.getId(), saved.getPatientRef(), saved.getDrugCode(),
                 saved.getQty(), destinationOf(saved, ward), saved.isControlled(), saved.getNurseId(), now));
         log.info("Order {} placed by {}: {} x {} for ward {}, stock left {}", saved.getId(), nurseId, saved.getQty(),
                 saved.getDrugCode(), saved.getWardCode(), stock.getAvailable());
@@ -88,7 +87,7 @@ public class OrderFacade {
         WardEntity ward = wards.findById(order.getWardCode())
                 .orElseThrow(() -> new IllegalStateException("Ward " + order.getWardCode() + " disappeared"));
         timeouts.record(order.getId(), now);
-        events.publish(new OrderValidatedNotice(order.getId(), pharmacistId, destinationOf(order, ward),
+        events.stage(new OrderValidatedNotice(order.getId(), pharmacistId, destinationOf(order, ward),
                 order.isControlled(), now));
         log.info("Order {} validated by {}", orderId, pharmacistId);
         return OrderView.from(order);

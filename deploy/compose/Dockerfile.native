@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
-# Image for the services that call native code through FFM: custody-service (libsodium) and, once it uses
-# libroute, dispatch-service. Same layout as ./Dockerfile plus libsodium23, libroute.so and the native-access flag.
+# Image for the services that call native code through FFM: custody-service (libsodium) and dispatch-service
+# (libroute A* with a Java upcall). Same layout as ./Dockerfile plus libsodium23, libroute.so and the native-access flag.
 #
 #   docker build --build-arg MODULE=custody-service -f deploy/compose/Dockerfile.native .
 #

@@ -26,3 +26,4 @@ management:
 sim:
   pharmacy-x: ${SIM_PHARMACY_X:0}
   pharmacy-y: ${SIM_PHARMACY_Y:0}
+  control-enabled: ${SIM_CONTROL_ENABLED:false}

@@ -41,12 +41,4 @@ public class CredentialPolicy {
         }
         return problems;
     }
-
-    /** @throws IllegalArgumentException listing every broken rule (the REST layer turns it into a 400) */
-    public void check(String username, String password) {
-        List<String> problems = violations(username, password);
-        if (!problems.isEmpty()) {
-            throw new IllegalArgumentException(String.join("; ", problems));
-        }
-    }
 }

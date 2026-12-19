@@ -153,6 +153,21 @@ class SimulationFleetTest {
             assertThat(restarted.snapshot("R-01").abortedMissions()).isEmpty();
         } finally { restarted.close(); }
     }
+    @Test void forcedLowBatteryBreaksDownTheActiveMissionOnTheNextTick() {
+        var c=command("R-02",1,new GridPoint(1,0),new GridPoint(2,0));
+        fleet.accept(c,"trace-low","corr");
+        tick("R-02",1);
+        assertThat(fleet.setBattery("R-02",3).battery()).isEqualTo(3);
+        tick("R-02",2);
+        var snapshot=fleet.snapshot("R-02");
+        assertThat(snapshot.disabled()).isTrue();
+        assertThat(snapshot.activeMission()).isNull();
+        assertThat(snapshot.abortedMissions()).singleElement()
+            .satisfies(a -> assertThat(a.execution().command().missionId()).isEqualTo(c.getMissionId()));
+        assertThatThrownBy(() -> fleet.setBattery("R-02",50)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> fleet.setBattery("R-01",101)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> fleet.setBattery("R-09",10)).isInstanceOf(IllegalArgumentException.class);
+    }
     @Test void configuredPharmacyAndShutdown() {
         var custom=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),time::get,3,4,false);
         custom.accept(command("R-01",1,new GridPoint(4,4)),null,null);

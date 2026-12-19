@@ -77,7 +77,7 @@ class ArtemisHaIT {
                         assertThat(management(control, "queue." + queue, "durable")).isEqualTo(true);
                     }
                     assertThat(management(control, "queue.dispatch-service", "filter"))
-                        .isEqualTo("eventType IN ('OrderValidated', 'DispatchDecision', 'MissionAborted')");
+                        .isEqualTo("eventType IN ('OrderValidated', 'DispatchDecision', 'MissionAborted', 'DeliveryConfirmed')");
                     for (String address : new String[]{"doserunner.events", "robot.commands", "robot.telemetry"}) {
                         ArtemisBrokerIT.assertRetrySettings(management(control, "broker", "getAddressSettingsAsJSON", address).toString());
                     }

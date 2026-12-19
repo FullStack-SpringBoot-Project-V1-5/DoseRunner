@@ -83,7 +83,7 @@ class RobotSimulationIT {
             var r1=new ArrayList<RobotTelemetry>(); var r2=new ArrayList<RobotTelemetry>();
             long deadline=System.nanoTime()+Duration.ofSeconds(12).toNanos();
             while(r1.size()+r2.size()<4 && System.nanoTime()<deadline) {
-                var m=telemetry.receive(2000); assertThat(m).isInstanceOf(BytesMessage.class);
+                var m=telemetry.receive(Math.max(1,Duration.ofNanos(deadline-System.nanoTime()).toMillis())); assertThat(m).isInstanceOf(BytesMessage.class);
                 var t=adapter.fromMessage(m,RobotTelemetry.class);
                 assertThat(m.getStringProperty(MessageHeaders.EVENT_TYPE)).isEqualTo("RobotTelemetry");
                 assertThat(m.getStringProperty(MessageHeaders.ROBOT_ID)).isEqualTo(t.getRobotId());

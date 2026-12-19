@@ -19,7 +19,6 @@ import tn.rnu.eniso.doserunner.dispatch.bo.*;
 public class DispatchMessagingConfiguration {
     @Bean AvroMessageCodec avroMessageCodec() { return AvroMessageCodec.forContracts(); }
     @Bean AvroJmsMessages avroJmsMessages(AvroMessageCodec codec) { return new AvroJmsMessages(codec); }
-    @Bean RoutePlanner routePlanner() { return new ManhattanRoutePlanner(); }
     @Bean JmsTemplate jmsTemplate(ConnectionFactory factory) {
         var template = new JmsTemplate(factory);
         template.setSessionTransacted(true);

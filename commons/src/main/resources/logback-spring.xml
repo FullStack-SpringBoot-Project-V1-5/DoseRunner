@@ -29,7 +29,9 @@
         </appender>
     </springProfile>
 
-    <logger name="tn.rnu.eniso.doserunner" level="DEBUG"/>
+    <springProfile name="!prod">
+        <logger name="tn.rnu.eniso.doserunner" level="DEBUG"/>
+    </springProfile>
     <root level="INFO">
         <appender-ref ref="CONSOLE"/>
     </root>

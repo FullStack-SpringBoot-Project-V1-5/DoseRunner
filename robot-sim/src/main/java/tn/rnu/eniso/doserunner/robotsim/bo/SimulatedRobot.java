@@ -99,5 +99,10 @@ public final class SimulatedRobot {
         return new Snapshot(x, y, battery, active == null ? null : active.command().missionId(), lastSeq,
                 waiting != null, disabled, abortedMissions);
     }
+    public synchronized void setBattery(int level) {
+        if (level < 0 || level > 100) throw new IllegalArgumentException("Battery level must be between 0 and 100");
+        if (disabled) throw new IllegalStateException("Robot disabled after low-battery breakdown");
+        battery = level;
+    }
     public synchronized void stop() { stopped = true; active = null; waiting = null; }
 }

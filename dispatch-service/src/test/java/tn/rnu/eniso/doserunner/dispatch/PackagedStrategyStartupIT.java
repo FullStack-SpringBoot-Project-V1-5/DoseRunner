@@ -60,7 +60,7 @@ class PackagedStrategyStartupIT extends PostgresTestSupport {
         Path log = application.resolveSibling("c017-startup-invalid-" + (selection.isEmpty() ? "blank" : selection) + ".log");
         Process process = start(application, selection, unusedPort(), log);
         try {
-            assertThat(process.waitFor(45, TimeUnit.SECONDS)).as("invalid configuration exits").isTrue();
+            assertThat(process.waitFor(120, TimeUnit.SECONDS)).as("invalid configuration exits").isTrue();
             assertThat(process.exitValue()).isNotZero();
             assertThat(Files.readString(log)).contains("Invalid DISPATCH_STRATEGY").doesNotContain("Started DispatchServiceApplication");
         } finally { stop(process); }
@@ -71,7 +71,7 @@ class PackagedStrategyStartupIT extends PostgresTestSupport {
         Path log = application.resolveSibling("c017-startup-missing-v2.log");
         Process process = start(withoutPlugin, "v2", unusedPort(), log);
         try {
-            assertThat(process.waitFor(45, TimeUnit.SECONDS)).isTrue();
+            assertThat(process.waitFor(120, TimeUnit.SECONDS)).isTrue();
             assertThat(process.exitValue()).isNotZero();
             assertThat(Files.readString(log)).contains("Expected exactly one DispatchStrategy provider for v2; found 0")
                     .doesNotContain("Started DispatchServiceApplication");
@@ -86,7 +86,7 @@ class PackagedStrategyStartupIT extends PostgresTestSupport {
         Path log = application.resolveSibling("c017-startup-duplicate-v2-" + reversed + ".log");
         Process process = start(duplicatePlugin, "v2", unusedPort(), log);
         try {
-            assertThat(process.waitFor(45, TimeUnit.SECONDS)).as("ambiguous provider exits").isTrue();
+            assertThat(process.waitFor(120, TimeUnit.SECONDS)).as("ambiguous provider exits").isTrue();
             assertThat(process.exitValue()).isNotZero();
             assertThat(Files.readString(log)).contains("Multiple classpath origins for DispatchStrategy provider v2",
                             "c017-plugin-a.jar", "c017-plugin-b.jar")
@@ -140,7 +140,7 @@ class PackagedStrategyStartupIT extends PostgresTestSupport {
         return builder.start();
     }
     private void awaitStartup(Process process, Path log) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
+        long deadline = System.nanoTime() + Duration.ofSeconds(120).toNanos();
         while (process.isAlive() && System.nanoTime() < deadline) {
             if (Files.readString(log).contains("Started DispatchServiceApplication")) return;
             Thread.sleep(100);

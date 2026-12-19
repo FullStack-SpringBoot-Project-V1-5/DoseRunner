@@ -9,6 +9,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -60,6 +61,29 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.message").value("Unexpected error"));
     }
 
+    @Test
+    void malformedJsonBecomes400NotA500() throws Exception {
+        mvc.perform(post("/dummy").header(TraceHeaders.REQUEST_ID, "bad-json-1")
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Malformed request body"))
+                .andExpect(jsonPath("$.traceId").value("bad-json-1"));
+    }
+
+    @Test
+    void aPathValueOfTheWrongTypeBecomes400() throws Exception {
+        mvc.perform(get("/dummy/orders/not-a-uuid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid value for 'id'"));
+    }
+
+    @Test
+    void illegalArgumentBecomes400WithoutEchoingTheInternalMessage() throws Exception {
+        mvc.perform(get("/dummy/illegal"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid request"));
+    }
+
     record Body(@NotBlank String name) {
     }
 
@@ -73,6 +97,16 @@ class GlobalExceptionHandlerTest {
         @GetMapping("/dummy/missing")
         String missing() {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "order not found");
+        }
+
+        @GetMapping("/dummy/orders/{id}")
+        String order(@PathVariable java.util.UUID id) {
+            return id.toString();
+        }
+
+        @GetMapping("/dummy/illegal")
+        String illegal() {
+            throw new IllegalArgumentException("SELECT * FROM users failed near 'secret'");
         }
 
         @GetMapping("/dummy/boom")

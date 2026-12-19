@@ -16,7 +16,6 @@ import tn.rnu.eniso.doserunner.order.dao.StockItemEntity;
 import tn.rnu.eniso.doserunner.order.dao.StockItemRepository;
 import tn.rnu.eniso.doserunner.order.dao.WardEntity;
 import tn.rnu.eniso.doserunner.order.dao.WardRepository;
-import tn.rnu.eniso.doserunner.order.messaging.OrderEventPublisher;
 import tn.rnu.eniso.doserunner.order.messaging.OrderPlacedNotice;
 import tn.rnu.eniso.doserunner.order.messaging.OrderValidatedNotice;
 import tn.rnu.eniso.doserunner.order.shared.OrderStatus;
@@ -53,7 +52,7 @@ class OrderFacadeTest {
     @Mock
     private WardRepository wards;
     @Mock
-    private OrderEventPublisher events;
+    private OrderEventOutbox events;
     @Mock
     private DispatchTimeoutIntentFacade timeouts;
 
@@ -86,7 +85,7 @@ class OrderFacadeTest {
         assertThat(stock.getReserved()).isEqualTo(2);
 
         ArgumentCaptor<OrderPlacedNotice> notice = ArgumentCaptor.forClass(OrderPlacedNotice.class);
-        verify(events).publish(notice.capture());
+        verify(events).stage(notice.capture());
         assertThat(notice.getValue().orderId()).isEqualTo(view.id());
         assertThat(notice.getValue().destination().gridX()).isEqualTo(12);
         assertThat(notice.getValue().destination().room()).isEqualTo("214");
@@ -137,7 +136,7 @@ class OrderFacadeTest {
         assertThat(view.status()).isEqualTo(OrderStatus.VALIDATED);
         verify(timeouts).record(order.getId(), NOW);
         ArgumentCaptor<OrderValidatedNotice> notice = ArgumentCaptor.forClass(OrderValidatedNotice.class);
-        verify(events).publish(notice.capture());
+        verify(events).stage(notice.capture());
         assertThat(notice.getValue().pharmacistId()).isEqualTo("u-pharma");
         assertThat(notice.getValue().destination().ward()).isEqualTo("CARDIO-2");
         assertThat(notice.getValue().controlled()).isTrue();
@@ -152,7 +151,7 @@ class OrderFacadeTest {
 
         assertThatThrownBy(() -> facade.validate(order.getId(), "u-pharma"))
                 .isInstanceOf(IllegalOrderTransitionException.class);
-        verify(events).publish(any(OrderValidatedNotice.class));
+        verify(events).stage(any(OrderValidatedNotice.class));
     }
 
     @Test
