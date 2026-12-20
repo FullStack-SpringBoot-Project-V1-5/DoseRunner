@@ -5,8 +5,9 @@ import java.util.List;
 import java.util.Objects;
 import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
 
+/** Validates the native path before it can become a mission or ETA. */
 public final class NativeRoutePlanner implements RoutePlanner {
-    /** Proposed plain-Java boundary: trimmed x,y pairs; empty means no path; native failures throw. */
+    /** Plain-Java boundary: trimmed x,y pairs; empty means no path; native failures throw. */
     @FunctionalInterface
     public interface Binding {
         int[] route(int width, int height, byte[] grid, int sx, int sy, int gx, int gy);

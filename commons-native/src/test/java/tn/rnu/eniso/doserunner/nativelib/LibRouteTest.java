@@ -98,4 +98,16 @@ class LibRouteTest {
             if (i > 0) assertThat(Math.abs(xy[i] - xy[i - 2]) + Math.abs(xy[i + 1] - xy[i - 1])).isEqualTo(1);
         }
     }
+
+    @Test
+    void concurrentCallsKeepBuffersAndUpcallsIndependent() throws Exception {
+        byte[] grid = wallWithBottomGap();
+        int[] expected = libRoute.route(W, H, grid, 0, 0, 4, 0);
+        try (var executor = java.util.concurrent.Executors.newFixedThreadPool(4)) {
+            var calls = new java.util.ArrayList<java.util.concurrent.Future<int[]>>();
+            for (int i = 0; i < 16; i++) calls.add(executor.submit(() ->
+                    libRoute.route(W, H, (x, y) -> grid[y * W + x] != 0, 0, 0, 4, 0)));
+            for (var call : calls) assertThat(call.get(5, java.util.concurrent.TimeUnit.SECONDS)).containsExactly(expected);
+        }
+    }
 }
