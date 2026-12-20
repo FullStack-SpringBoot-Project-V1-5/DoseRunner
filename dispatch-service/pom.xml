@@ -13,6 +13,10 @@
     <name>DoseRunner :: dispatch-service</name>
     <description>Robot fleet, missions, DispatchStrategy SPI, gRPC server (owner: C (Artemis))</description>
 
+    <properties>
+        <argLine>--enable-native-access=ALL-UNNAMED</argLine>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>tn.rnu.eniso.doserunner</groupId>
