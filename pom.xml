@@ -31,6 +31,7 @@
         <module>commons-native</module>
         <module>identity-service</module>
         <module>order-service</module>
+        <module>dispatch-strategy-spi</module>
         <module>dispatch-service</module>
         <module>dispatch-strategy-v2</module>
         <module>custody-service</module>
@@ -79,6 +80,12 @@
             <dependency>
                 <groupId>tn.rnu.eniso.doserunner</groupId>
                 <artifactId>dispatch-strategy-v2</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+
+            <dependency>
+                <groupId>tn.rnu.eniso.doserunner</groupId>
+                <artifactId>dispatch-strategy-spi</artifactId>
                 <version>${project.version}</version>
             </dependency>
 

@@ -1,0 +1,94 @@
+
+==> HAPPY PATH (traceId e2e-1797700142-happy)
+  PASS 1. identity-service is healthy
+  PASS 1. order-service is healthy
+  PASS 1. dispatch-service is healthy
+  PASS 1. custody-service is healthy
+  PASS 1. robot-sim is healthy
+  PASS 1. postgres is healthy
+  PASS 1. artemis is healthy
+  PASS 2. every role gets an RS256 JWT
+  PASS 3. dispatch routes with the native FFM A* planner
+  PASS 3b. dispatch strategy is reported
+  PASS 4. nurse places an order: 201
+  PASS 4b. order row is PLACED in the orders DB
+  PASS 5. OrderPlaced left the transactional outbox
+  PASS 6. pharmacist validates through the REST API: 200
+  PASS 7. dispatch consumed OrderValidated and created a mission
+  PASS 8. order-service accepted the proposal: order ASSIGNED
+  PASS 9. ETA comes from the A* path around the wall (23 s, Manhattan would say 15)
+  PASS 10. MissionCommand published only after acceptance (command READY and sent)
+  PASS 11. robot-sim accepted the mission for R-02
+  PASS 12. telemetry moves R-02 in the fleet DB (from 9,2)
+  PASS 13. pharmacist confirms pickup: PICKED_UP
+  PASS 14. nurse confirms delivery: DELIVERED
+  PASS 15. dispatch completed the mission and released R-02
+  PASS 16. custody signed 5 links (placed, validated, assigned, pickup, delivery)
+  PASS 16b. auditor verifies the chain: valid
+  PASS 17. identity-service logged traceId e2e-1797700142-happy
+  PASS 17. order-service logged traceId e2e-1797700142-happy
+  PASS 17. dispatch-service logged traceId e2e-1797700142-happy
+  PASS 17. robot-sim logged traceId e2e-1797700142-happy
+  PASS 17. custody-service logged traceId e2e-1797700142-happy
+  PASS 17b. no order event left in the outbox
+
+==> A. Unauthorized and forbidden calls (401 / 403 as ApiError with traceId)
+  PASS no token: 401
+  PASS 401 body carries the traceId
+  PASS pharmacist placing an order: 403
+  PASS nurse verifying custody: 403
+  PASS nurse reading the fleet: 403
+  PASS forged token: 401
+  PASS malformed JSON: 400, not 500
+
+==> B. Duplicate events replayed byte-for-byte over the broker
+  PASS replayed messages were consumed by every queue
+  PASS dispatch inbox kept one row for DeliveryConfirmed ef6ef11e-d5f0-4d2b-9718-d61d05bd0adc
+  PASS order-service kept one processed row for RobotAssigned f6059d5c-7e4c-4858-8209-b374e0840f0d
+  PASS custody chain still has 5 links
+  PASS order is still DELIVERED
+  PASS mission is still COMPLETED (one mission)
+  PASS no duplicate went to the DLQ
+
+==> E. Poison message: retried, then dead-lettered, without blocking the queue
+  PASS poison message reached the DLQ (was 0)
+  PASS operator sees the DLQ through /fleet/dlq
+  PASS no mission was created for the poison order
+
+==> D. Robot failure: battery below 5% aborts the mission and a replacement robot takes over
+  PASS order assigned
+  PASS fault injected on R-03 (battery 3%)
+  PASS dispatch aborted the mission and took R-03 offline
+  PASS a replacement robot was accepted for the same order
+  PASS missions: one ABORTED (R-03), one ASSIGNED (R-02)
+  PASS custody recorded MISSION_ABORTED
+  PASS replacement completes the delivery
+
+==> C+G. Dispatch outage: placing works, ETA degrades fast, timeout wins the race, late proposal is refused
+  PASS G. order placed while dispatch is down: 201
+  PASS G. ETA answers 200 while gRPC is down
+  PASS G. ETA source is UNAVAILABLE (circuit breaker / deadline)
+  PASS G. ETA answered within 3 s (took 3s)
+  PASS C. scheduled DispatchTimedOut moved the order to MANUAL_DELIVERY
+  PASS C. dispatch consumed both the late OrderValidated and the TIMED_OUT decision
+  PASS C. decision arrived first: dispatch recorded the validation and proposed nothing
+  PASS C. no MissionCommand for the timed-out order
+  PASS C. the reserved robot went back to work (no mission left ASSIGNED)
+
+==> H. Restart recovery: custody down + broker restart, nothing lost
+  PASS order assigned while custody is down
+  PASS broker back and healthy
+  PASS saga still completes after the broker restart
+  PASS order outbox drained after reconnect
+  PASS custody caught up from its durable queue: 5 links
+  PASS recovered chain verifies
+
+==> F. Custody tampering: a direct SQL edit is detected and located
+  PASS verify reports INVALID
+  PASS first broken link is #2
+  PASS the append-only trigger is back on
+
+==> I. Avro schema evolution v1/v2 on the live broker
+  SKIP I. not executable: producers still emit RobotTelemetry v1 and dispatch's codec registers v1 only; v1->v2 compatibility is covered by contracts' schema tests (see the final report)
+
+73 passed, 0 failed, 1 skipped (run e2e-1797700142)

@@ -97,7 +97,34 @@ static void large_grid_with_maze_is_optimal(void) {
     free(grid);
 }
 
+static const uint8_t *callback_grid;
+static int callback_width;
+static int callback_calls;
+
+static int grid_blocked(int x, int y) {
+    callback_calls++;
+    return callback_grid[y * callback_width + x];
+}
+
+static void callback_matches_buffer_route(void) {
+    enum { W = 5, H = 5 };
+    uint8_t grid[W * H] = {0};
+    for (int y = 0; y < H - 1; y++) grid[y * W + 2] = 1;
+    callback_grid = grid;
+    callback_width = W;
+    callback_calls = 0;
+    int from_buffer[2 * 64], from_callback[2 * 64];
+    int a = route(W, H, grid, 0, 0, 4, 0, from_buffer, 64);
+    int b = route_cb(W, H, grid_blocked, 0, 0, 4, 0, from_callback, 64);
+    CHECK(a == b && a == 13, "callback route has the same length as the buffer route");
+    for (int i = 0; i < 2 * a; i++) CHECK(from_buffer[i] == from_callback[i], "same deterministic path");
+    CHECK(callback_calls > 0 && callback_calls <= W * H, "callback asked at most once per cell");
+    CHECK(route_cb(W, H, NULL, 0, 0, 4, 0, from_callback, 64) == ROUTE_ERR_ARGS, "NULL callback");
+    CHECK(route_cb(W, H, grid_blocked, 2, 0, 4, 0, from_callback, 64) == ROUTE_ERR_ARGS, "start on a wall");
+}
+
 int main(void) {
+    callback_matches_buffer_route();
     open_grid_gives_manhattan_length();
     wall_forces_detour();
     unreachable_goal_returns_no_path();

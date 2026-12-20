@@ -5,6 +5,9 @@ import tn.rnu.eniso.doserunner.identity.dao.Role;
 import tn.rnu.eniso.doserunner.identity.facade.dto.MeView;
 import tn.rnu.eniso.doserunner.identity.facade.dto.UserView;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
 import java.util.Collection;
 import java.util.EnumSet;
 import java.util.List;
@@ -27,13 +30,19 @@ final class UserMapper {
         return new MeView(user.getId(), user.getUsername(), roleNames(user));
     }
 
-    /** @throws IllegalArgumentException on an empty list or an unknown role name (→ 400) */
+    /** @throws ResponseStatusException 400 on an empty list or an unknown role name */
     static EnumSet<Role> parseRoles(Collection<String> names) {
         if (names == null || names.isEmpty()) {
-            throw new IllegalArgumentException("At least one role is required");
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "At least one role is required");
         }
         EnumSet<Role> roles = EnumSet.noneOf(Role.class);
-        names.forEach(n -> roles.add(Role.parse(n)));
+        for (String name : names) {
+            try {
+                roles.add(Role.parse(name));
+            } catch (IllegalArgumentException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+            }
+        }
         return roles;
     }
 

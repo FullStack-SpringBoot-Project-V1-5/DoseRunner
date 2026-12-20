@@ -66,16 +66,51 @@ static int manhattan(int x, int y, int gx, int gy) {
     return abs(x - gx) + abs(y - gy);
 }
 
+/* 0 = free, 1 = blocked, 2 = not asked yet (only used with a callback). */
+enum { CELL_FREE = 0, CELL_BLOCKED = 1, CELL_UNKNOWN = 2 };
+
+static int is_blocked(uint8_t *cells, route_blocked_fn blocked, int w, int cell) {
+    if (cells[cell] == CELL_UNKNOWN) cells[cell] = blocked(cell % w, cell / w) ? CELL_BLOCKED : CELL_FREE;
+    return cells[cell] != CELL_FREE;
+}
+
+static int search(int w, int h, uint8_t *cells, route_blocked_fn blocked,
+                  int sx, int sy, int gx, int gy, int *out_xy, int max_len);
+
 int route(int w, int h, const uint8_t *grid,
           int sx, int sy, int gx, int gy,
           int *out_xy, int max_len) {
     if (w <= 0 || h <= 0 || w > INT_MAX / h || !grid || !out_xy || max_len <= 0) return ROUTE_ERR_ARGS;
+    const int n = w * h;
+    uint8_t *cells = malloc((size_t) n);
+    if (!cells) return ROUTE_ERR_NOMEM;
+    for (int i = 0; i < n; i++) cells[i] = grid[i] ? CELL_BLOCKED : CELL_FREE;
+    int result = search(w, h, cells, NULL, sx, sy, gx, gy, out_xy, max_len);
+    free(cells);
+    return result;
+}
+
+int route_cb(int w, int h, route_blocked_fn blocked,
+             int sx, int sy, int gx, int gy,
+             int *out_xy, int max_len) {
+    if (w <= 0 || h <= 0 || w > INT_MAX / h || !blocked || !out_xy || max_len <= 0) return ROUTE_ERR_ARGS;
+    const int n = w * h;
+    uint8_t *cells = malloc((size_t) n);
+    if (!cells) return ROUTE_ERR_NOMEM;
+    for (int i = 0; i < n; i++) cells[i] = CELL_UNKNOWN;
+    int result = search(w, h, cells, blocked, sx, sy, gx, gy, out_xy, max_len);
+    free(cells);
+    return result;
+}
+
+static int search(int w, int h, uint8_t *cells, route_blocked_fn blocked,
+                  int sx, int sy, int gx, int gy, int *out_xy, int max_len) {
     if (sx < 0 || sx >= w || sy < 0 || sy >= h || gx < 0 || gx >= w || gy < 0 || gy >= h) return ROUTE_ERR_ARGS;
 
     const int n = w * h;
     const int start = sy * w + sx;
     const int goal = gy * w + gx;
-    if (grid[start] || grid[goal]) return ROUTE_ERR_ARGS;
+    if (is_blocked(cells, blocked, w, start) || is_blocked(cells, blocked, w, goal)) return ROUTE_ERR_ARGS;
 
     int *g = malloc((size_t) n * sizeof *g);
     int *parent = malloc((size_t) n * sizeof *parent);
@@ -119,7 +154,7 @@ int route(int w, int h, const uint8_t *grid,
             int ny = cy + DY[k];
             if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
             int next = ny * w + nx;
-            if (grid[next] || closed[next]) continue;
+            if (closed[next] || is_blocked(cells, blocked, w, next)) continue;
             int tentative = g[cur.cell] + 1;
             if (tentative < g[next]) {
                 g[next] = tentative;

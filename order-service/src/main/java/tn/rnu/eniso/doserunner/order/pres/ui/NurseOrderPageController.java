@@ -16,6 +16,7 @@ import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 import tn.rnu.eniso.doserunner.order.facade.FormularyFacade;
 import tn.rnu.eniso.doserunner.order.facade.OrderFacade;
+import tn.rnu.eniso.doserunner.order.facade.OrderTrackingFacade;
 import tn.rnu.eniso.doserunner.order.facade.OrderView;
 import tn.rnu.eniso.doserunner.order.pres.CurrentActor;
 import tn.rnu.eniso.doserunner.order.shared.error.NotFoundException;
@@ -30,12 +31,14 @@ public class NurseOrderPageController {
     private static final String FORM = "form";
 
     private final OrderFacade orderFacade;
+    private final OrderTrackingFacade trackingFacade;
     private final FormularyFacade formularyFacade;
     private final CurrentActor currentActor;
 
-    public NurseOrderPageController(OrderFacade orderFacade, FormularyFacade formularyFacade,
-                                    CurrentActor currentActor) {
+    public NurseOrderPageController(OrderFacade orderFacade, OrderTrackingFacade trackingFacade,
+                                    FormularyFacade formularyFacade, CurrentActor currentActor) {
         this.orderFacade = orderFacade;
+        this.trackingFacade = trackingFacade;
         this.formularyFacade = formularyFacade;
         this.currentActor = currentActor;
     }
@@ -67,6 +70,7 @@ public class NurseOrderPageController {
         OrderView order = orderFacade.get(id);
         model.addAttribute("order", order);
         model.addAttribute("drug", formularyFacade.get(order.drugCode()));
+        model.addAttribute("eta", trackingFacade.eta(id));
         return "ui/order-detail";
     }
 

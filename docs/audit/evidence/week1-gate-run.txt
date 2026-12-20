@@ -1,0 +1,24 @@
+
+==> traceId for this run: w1-gate-1797700097
+
+==> 1. Login on identity-service (RS256 JWT)
+  PASS nurse got a JWT (641 chars)
+
+==> 2. Nurse places an order (POST /orders with the token)
+  PASS 201, order bb9410b6-2eee-4d74-b8d6-72e625b6bc87 (status PLACED)
+
+==> 3. Pharmacist validates it in the UI (POST /ui/pharmacy/orders/{id}/validate)
+  PASS validated (302 back to the queue)
+
+==> 4. Event flow: order → Artemis → dispatch → robot-sim (waiting up to 20 s)
+  PASS identity-service: 1 log line(s) with traceId w1-gate-1797700097
+  PASS order-service: 5 log line(s) with traceId w1-gate-1797700097
+  PASS dispatch-service: 6 log line(s) with traceId w1-gate-1797700097
+  PASS robot-sim: 1 log line(s) with traceId w1-gate-1797700097
+  PASS dispatch received OrderValidated with the same traceId
+  PASS robot-sim accepted the mission for R-01
+
+==> 5. robot-sim moves (dispatch receives telemetry with a changing position)
+  PASS R-01 reported 16 different positions in the last 30 s
+
+Week 1 gate PASSED (traceId w1-gate-1797700097)

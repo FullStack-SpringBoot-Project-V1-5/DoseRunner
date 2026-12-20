@@ -12,13 +12,14 @@ import tn.rnu.eniso.doserunner.contracts.common.GridPoint;
 import tn.rnu.eniso.doserunner.contracts.robot.*;
 import tn.rnu.eniso.doserunner.robotsim.facade.SimulationFleet;
 import tn.rnu.eniso.doserunner.robotsim.messaging.TelemetryPublisher;
+import tn.rnu.eniso.doserunner.robotsim.messaging.MissionAbortedPublisher;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class SimulationFleetTest {
     final AtomicLong time = new AtomicLong();
     final TelemetryPublisher publisher = mock(TelemetryPublisher.class);
-    final SimulationFleet fleet = new SimulationFleet(publisher, time::get, 0, 0, false);
+    final SimulationFleet fleet = new SimulationFleet(publisher, mock(MissionAbortedPublisher.class), time::get, 0, 0, false);
     static MissionCommand command(String robot, int seq, GridPoint... points) {
         return new MissionCommand(UUID.randomUUID().toString(), robot, UUID.randomUUID().toString(), seq,
                 new ArrayList<>(List.of(points)), "C1", Instant.now());
@@ -37,8 +38,8 @@ class SimulationFleetTest {
         assertThat(fleet.snapshot("R-01").y()).isEqualTo(1);
         assertThat(fleet.snapshot("R-01").battery()).isEqualTo(98);
         var order = inOrder(publisher);
-        order.verify(publisher).publish(eq(new RobotTelemetry("R-01",1,0,99)),any());
-        order.verify(publisher).publish(eq(new RobotTelemetry("R-01",1,1,98)),any());
+        order.verify(publisher).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()),any());
+        order.verify(publisher).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(1).setBattery(98).build()),any());
     }
     @Test void independentRobotsAndOneWaitingSlotExecuteInOrder() {
         var first = command("R-01",1,new GridPoint(1,0));
@@ -100,7 +101,7 @@ class SimulationFleetTest {
             }
             return null;
         }).when(publisher).publish(any(),any());
-        var real=new SimulationFleet(publisher,System::nanoTime,0,0,true);
+        var real=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),System::nanoTime,0,0,true);
         try(var closer=Executors.newSingleThreadExecutor()) {
             real.start();
             real.accept(command("R-01",1,new GridPoint(1,0),new GridPoint(2,0)),null,null);
@@ -132,24 +133,43 @@ class SimulationFleetTest {
             tick("R-01",second); // no retry until the due time
         }
         assertThat(fleet.snapshot("R-01").x()).isZero();
-        verify(publisher,times(6)).publish(eq(new RobotTelemetry("R-01",1,0,99)),any());
+        verify(publisher,times(6)).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()),any());
         reset(publisher); tick("R-01",32); tick("R-01",33);
         assertThat(fleet.snapshot("R-01").x()).isEqualTo(2);
         assertThat(fleet.snapshot("R-01").battery()).isEqualTo(98);
     }
-    @Test void batteryFloorsAtZeroAndRestartLosesHistory() {
+    @Test void breakdownStopsAtFourAndRestartLosesHistory() {
         var points=new GridPoint[101]; for(int i=0;i<101;i++) points[i]=new GridPoint(i+1,0);
         var c=command("R-01",1,points); fleet.accept(c,null,null);
         for(int i=1;i<=101;i++) tick("R-01",i);
-        assertThat(fleet.snapshot("R-01").battery()).isZero();
-        var restarted=new SimulationFleet(publisher,System::nanoTime,0,0,false);
+        assertThat(fleet.snapshot("R-01").battery()).isEqualTo(4);
+        assertThat(fleet.snapshot("R-01").x()).isEqualTo(96);
+        assertThat(fleet.snapshot("R-01").disabled()).isTrue();
+        var restarted=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),System::nanoTime,0,0,false);
         try {
             assertThat(restarted.accept(c,null,null)).isTrue();
             assertThat(restarted.snapshot("R-01").battery()).isEqualTo(100);
+            assertThat(restarted.snapshot("R-01").disabled()).isFalse();
+            assertThat(restarted.snapshot("R-01").abortedMissions()).isEmpty();
         } finally { restarted.close(); }
     }
+    @Test void forcedLowBatteryBreaksDownTheActiveMissionOnTheNextTick() {
+        var c=command("R-02",1,new GridPoint(1,0),new GridPoint(2,0));
+        fleet.accept(c,"trace-low","corr");
+        tick("R-02",1);
+        assertThat(fleet.setBattery("R-02",3).battery()).isEqualTo(3);
+        tick("R-02",2);
+        var snapshot=fleet.snapshot("R-02");
+        assertThat(snapshot.disabled()).isTrue();
+        assertThat(snapshot.activeMission()).isNull();
+        assertThat(snapshot.abortedMissions()).singleElement()
+            .satisfies(a -> assertThat(a.execution().command().missionId()).isEqualTo(c.getMissionId()));
+        assertThatThrownBy(() -> fleet.setBattery("R-02",50)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> fleet.setBattery("R-01",101)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> fleet.setBattery("R-09",10)).isInstanceOf(IllegalArgumentException.class);
+    }
     @Test void configuredPharmacyAndShutdown() {
-        var custom=new SimulationFleet(publisher,time::get,3,4,false);
+        var custom=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),time::get,3,4,false);
         custom.accept(command("R-01",1,new GridPoint(4,4)),null,null);
         assertThat(custom.snapshot("R-01").x()).isEqualTo(3);
         custom.close(); time.set(TimeUnit.SECONDS.toNanos(2)); custom.tick("R-01"); verifyNoInteractions(publisher);
@@ -216,7 +236,7 @@ class SimulationFleetTest {
         fleet.accept(command("R-02",1,new GridPoint(0,1)),null,null);
         var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
         doAnswer(call -> { entered.countDown(); assertThat(release.await(3,TimeUnit.SECONDS)).isTrue(); return null; })
-                .when(publisher).publish(eq(new RobotTelemetry("R-01",1,0,99)),any());
+                .when(publisher).publish(eq(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build()),any());
         time.set(TimeUnit.SECONDS.toNanos(1));
         try(var executor=Executors.newFixedThreadPool(2)) {
             var blocked=executor.submit(() -> fleet.tick("R-01"));
@@ -231,7 +251,7 @@ class SimulationFleetTest {
     @Test void realSchedulerMovesAtOneCellPerSecond() throws Exception {
         var times=new CopyOnWriteArrayList<Long>(); var done=new CountDownLatch(3);
         doAnswer(call -> { times.add(System.nanoTime()); done.countDown(); return null; }).when(publisher).publish(any(),any());
-        var real=new SimulationFleet(publisher,System::nanoTime,0,0,true);
+        var real=new SimulationFleet(publisher, mock(MissionAbortedPublisher.class),System::nanoTime,0,0,true);
         try {
             real.start(); long start=System.nanoTime();
             real.accept(command("R-01",1,new GridPoint(1,0),new GridPoint(2,0),new GridPoint(3,0)),null,null);

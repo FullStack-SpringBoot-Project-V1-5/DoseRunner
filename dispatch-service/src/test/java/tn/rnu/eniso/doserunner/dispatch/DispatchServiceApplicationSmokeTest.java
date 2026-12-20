@@ -72,6 +72,16 @@ class DispatchServiceApplicationSmokeTest extends PostgresTestSupport {
         assertThat(send("/ui/fleet", null).statusCode()).isEqualTo(200);
     }
 
+    @Test
+    void fleetRestIsRoleProtectedAndReadsTheSeededFleet() throws Exception {
+        var robots = send("/fleet/robots", TestJwt.forRoles("OPERATOR"));
+        assertThat(robots.statusCode()).isEqualTo(200);
+        assertThat(robots.body()).contains("\"id\":\"R-01\"", "\"id\":\"R-02\"", "\"id\":\"R-03\"");
+        assertThat(send("/fleet/robots", TestJwt.forRoles("NURSE")).statusCode()).isEqualTo(403);
+        assertThat(send("/fleet/missions", TestJwt.forRoles("PHARMACIST")).statusCode()).isEqualTo(403);
+        assertThat(send("/actuator/info", null).body()).contains("\"strategy\"", "\"version\":\"v1\"", "\"planner\"");
+    }
+
     private HttpResponse<String> send(String path, String token) throws Exception {
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("x-request-id", "smoke-i2");

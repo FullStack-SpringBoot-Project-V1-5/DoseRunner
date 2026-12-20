@@ -1,21 +1,15 @@
 package tn.rnu.eniso.doserunner.order.messaging;
 
 import jakarta.jms.BytesMessage;
+import jakarta.jms.Connection;
+import jakarta.jms.ConnectionFactory;
+import jakarta.jms.MessageProducer;
 import jakarta.jms.Session;
-import org.junit.jupiter.api.AfterEach;
+import jakarta.jms.Topic;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
-import org.slf4j.MDC;
-import org.springframework.jms.UncategorizedJmsException;
-import org.springframework.jms.core.JmsTemplate;
-import org.springframework.jms.core.MessageCreator;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import tn.rnu.eniso.doserunner.commons.trace.TraceHeaders;
 import tn.rnu.eniso.doserunner.contracts.events.OrderPlaced;
 import tn.rnu.eniso.doserunner.contracts.events.OrderValidated;
-import tn.rnu.eniso.doserunner.contracts.messaging.Addresses;
-import tn.rnu.eniso.doserunner.contracts.messaging.AvroJmsMessages;
 import tn.rnu.eniso.doserunner.contracts.messaging.AvroMessageCodec;
 import tn.rnu.eniso.doserunner.contracts.messaging.MessageHeaders;
 
@@ -23,12 +17,11 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -38,87 +31,50 @@ class OrderEventPublisherTest {
     private static final DeliveryDestination CARDIO = new DeliveryDestination("CARDIO-2", "214", 12, 3);
 
     private final AvroMessageCodec codec = AvroMessageCodec.forContracts();
-    private final JmsTemplate jmsTemplate = mock(JmsTemplate.class);
-    private final OrderEventPublisher publisher = new OrderEventPublisher(jmsTemplate, new AvroJmsMessages(codec));
-
-    @AfterEach
-    void cleanUp() {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.clearSynchronization();
-        }
-        MDC.clear();
-    }
+    private final OrderEventEncoder encoder = new OrderEventEncoder(codec);
 
     @Test
-    void sendsImmediatelyWithoutATransactionAndSetsTheHeaders() throws Exception {
-        MDC.put(TraceHeaders.MDC_TRACE_ID, "trace-42");
+    void encodingAssignsOneStableEventIdCarriedInsideThePayload() {
         UUID orderId = UUID.randomUUID();
 
-        publisher.publish(new OrderValidatedNotice(orderId, "u-pharma", CARDIO, true, NOW));
+        OutboundEvent event = encoder.encode(new OrderValidatedNotice(orderId, "u-pharma", CARDIO, true, NOW));
 
-        BytesMessage message = captureSentMessage();
-        verify(message).setStringProperty(MessageHeaders.EVENT_TYPE, "OrderValidated");
-        verify(message).setStringProperty(MessageHeaders.ORDER_ID, orderId.toString());
-        verify(message).setStringProperty(MessageHeaders.TRACE_ID, "trace-42");
-        OrderValidated event = codec.decode(writtenBody(message), OrderValidated.class);
-        assertThat(event.getOrderId()).isEqualTo(orderId.toString());
-        assertThat(event.getDestination().getPoint().getX()).isEqualTo(12);
-        assertThat(event.getDestination().getRoom()).isEqualTo("214");
-        assertThat(event.getOccurredAt()).isEqualTo(Instant.parse("2026-11-20T10:00:00.123Z"));
-        assertThat(UUID.fromString(event.getEventId())).isNotNull();
+        OrderValidated decoded = codec.decode(event.payload(), OrderValidated.class);
+        assertThat(event.eventType()).isEqualTo("OrderValidated");
+        assertThat(event.orderId()).isEqualTo(orderId);
+        assertThat(decoded.getEventId()).isEqualTo(event.eventId().toString());
+        assertThat(decoded.getDestination().getPoint().getX()).isEqualTo(12);
+        assertThat(decoded.getOccurredAt()).isEqualTo(Instant.parse("2026-11-20T10:00:00.123Z"));
     }
 
     @Test
-    void waitsForTheCommitInsideATransaction() throws Exception {
-        TransactionSynchronizationManager.initSynchronization();
-        UUID orderId = UUID.randomUUID();
-
-        publisher.publish(new OrderPlacedNotice(orderId, "P-0042", "MORPH-10", 2, CARDIO, true, "u-nurse", NOW));
-
-        verify(jmsTemplate, never()).send(any(String.class), any(MessageCreator.class));
-        for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
-            synchronization.afterCommit();
-        }
-        OrderPlaced event = codec.decode(writtenBody(captureSentMessage()), OrderPlaced.class);
-        assertThat(event.getOrderId()).isEqualTo(orderId.toString());
-        assertThat(event.getControlled()).isTrue();
-        assertThat(event.getNurseId()).isEqualTo("u-nurse");
-    }
-
-    @Test
-    void neverSendsWhenTheTransactionRollsBack() {
-        TransactionSynchronizationManager.initSynchronization();
-
-        publisher.publish(new OrderPlacedNotice(UUID.randomUUID(), "P-1", "PARA-500", 1, CARDIO, false, "u", NOW));
-        for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
-            synchronization.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
-        }
-
-        verify(jmsTemplate, never()).send(any(String.class), any(MessageCreator.class));
-    }
-
-    @Test
-    void aBrokerFailureIsLoggedAndNotPropagated() {
-        doThrow(new UncategorizedJmsException("broker down"))
-                .when(jmsTemplate).send(eq(Addresses.EVENTS), any(MessageCreator.class));
-
-        assertThatCode(() -> publisher.publish(new OrderValidatedNotice(UUID.randomUUID(), "u", CARDIO, false, NOW)))
-                .doesNotThrowAnyException();
-    }
-
-    private BytesMessage captureSentMessage() throws Exception {
-        ArgumentCaptor<MessageCreator> creator = ArgumentCaptor.forClass(MessageCreator.class);
-        verify(jmsTemplate).send(eq(Addresses.EVENTS), creator.capture());
+    void sendWritesTheStoredBytesWithHeadersAndABrokerDuplicateId() throws Exception {
+        OutboundEvent event = encoder.encode(
+                new OrderPlacedNotice(UUID.randomUUID(), "P-0042", "MORPH-10", 2, CARDIO, true, "u-nurse", NOW));
+        ConnectionFactory factory = mock(ConnectionFactory.class);
+        Connection connection = mock(Connection.class);
         Session session = mock(Session.class);
         BytesMessage message = mock(BytesMessage.class);
+        MessageProducer producer = mock(MessageProducer.class);
+        when(factory.createConnection()).thenReturn(connection);
+        when(connection.createSession(anyBoolean(), anyInt())).thenReturn(session);
+        when(session.createTopic(any())).thenReturn(mock(Topic.class));
         when(session.createBytesMessage()).thenReturn(message);
-        assertThat(creator.getValue().createMessage(session)).isSameAs(message);
-        return message;
-    }
+        when(session.createProducer(any())).thenReturn(producer);
+        when(session.getTransacted()).thenReturn(true);
 
-    private static byte[] writtenBody(BytesMessage message) throws Exception {
+        new OrderEventPublisher(factory).send(event.eventId(), event.eventType(), event.orderId(), "trace-42",
+                event.payload());
+
         ArgumentCaptor<byte[]> body = ArgumentCaptor.forClass(byte[].class);
         verify(message).writeBytes(body.capture());
-        return body.getValue();
+        assertThat(codec.decode(body.getValue(), OrderPlaced.class).getEventId())
+                .isEqualTo(event.eventId().toString());
+        verify(message).setStringProperty(MessageHeaders.EVENT_TYPE, "OrderPlaced");
+        verify(message).setStringProperty(MessageHeaders.ORDER_ID, event.orderId().toString());
+        verify(message).setStringProperty(MessageHeaders.TRACE_ID, "trace-42");
+        verify(message).setStringProperty("_AMQ_DUPL_ID", "order-event:" + event.eventId());
+        verify(producer).send(any(jakarta.jms.Message.class), anyInt(), anyInt(), anyLong());
+        verify(session).commit();
     }
 }

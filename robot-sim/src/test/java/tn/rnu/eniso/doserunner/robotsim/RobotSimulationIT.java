@@ -83,7 +83,7 @@ class RobotSimulationIT {
             var r1=new ArrayList<RobotTelemetry>(); var r2=new ArrayList<RobotTelemetry>();
             long deadline=System.nanoTime()+Duration.ofSeconds(12).toNanos();
             while(r1.size()+r2.size()<4 && System.nanoTime()<deadline) {
-                var m=telemetry.receive(2000); assertThat(m).isInstanceOf(BytesMessage.class);
+                var m=telemetry.receive(Math.max(1,Duration.ofNanos(deadline-System.nanoTime()).toMillis())); assertThat(m).isInstanceOf(BytesMessage.class);
                 var t=adapter.fromMessage(m,RobotTelemetry.class);
                 assertThat(m.getStringProperty(MessageHeaders.EVENT_TYPE)).isEqualTo("RobotTelemetry");
                 assertThat(m.getStringProperty(MessageHeaders.ROBOT_ID)).isEqualTo(t.getRobotId());
@@ -93,8 +93,8 @@ class RobotSimulationIT {
                 assertThat(t.getSchema().getFields()).hasSize(4);
                 (t.getRobotId().equals("R-01")?r1:r2).add(t);
             }
-            assertThat(r1).containsExactly(new RobotTelemetry("R-01",1,0,99),new RobotTelemetry("R-01",2,0,98),new RobotTelemetry("R-01",0,1,97));
-            assertThat(r2).containsExactly(new RobotTelemetry("R-02",0,1,99));
+            assertThat(r1).containsExactly(RobotTelemetry.newBuilder().setRobotId("R-01").setX(1).setY(0).setBattery(99).build(),RobotTelemetry.newBuilder().setRobotId("R-01").setX(2).setY(0).setBattery(98).build(),RobotTelemetry.newBuilder().setRobotId("R-01").setX(0).setY(1).setBattery(97).build());
+            assertThat(r2).containsExactly(RobotTelemetry.newBuilder().setRobotId("R-02").setX(0).setY(1).setBattery(99).build());
             send(first); assertThat(telemetry.receive(1500)).isNull();
             assertThat(fleet.snapshot("R-03").lastAcceptedSeq()).isZero();
             assertThat(fleet.snapshot("R-01").activeMission()).isNull();

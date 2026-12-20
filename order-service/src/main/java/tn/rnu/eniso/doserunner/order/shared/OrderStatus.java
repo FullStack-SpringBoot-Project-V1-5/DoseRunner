@@ -9,18 +9,18 @@ public enum OrderStatus {
     VALIDATED,
     ASSIGNED,
     PICKED_UP,
-    COMPLETED,
-    REJECTED,
+    DELIVERED,
+    CANCELLED,
     MANUAL_DELIVERY;
 
     public Set<OrderStatus> allowedNext() {
         return switch (this) {
-            case PLACED -> EnumSet.of(VALIDATED, REJECTED);
+            case PLACED -> EnumSet.of(VALIDATED, CANCELLED);
             case VALIDATED -> EnumSet.of(ASSIGNED, MANUAL_DELIVERY);
-            case ASSIGNED -> EnumSet.of(PICKED_UP, MANUAL_DELIVERY);
-            case PICKED_UP -> EnumSet.of(COMPLETED, MANUAL_DELIVERY);
-            case MANUAL_DELIVERY -> EnumSet.of(COMPLETED);
-            case COMPLETED, REJECTED -> EnumSet.noneOf(OrderStatus.class);
+            case ASSIGNED -> EnumSet.of(PICKED_UP, VALIDATED, MANUAL_DELIVERY);
+            case PICKED_UP -> EnumSet.of(DELIVERED, MANUAL_DELIVERY);
+            case MANUAL_DELIVERY -> EnumSet.of(DELIVERED);
+            case DELIVERED, CANCELLED -> EnumSet.noneOf(OrderStatus.class);
         };
     }
 

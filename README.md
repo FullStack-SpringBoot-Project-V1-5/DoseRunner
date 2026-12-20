@@ -103,18 +103,19 @@ Istio routes the gateway by prefix: `/auth`, `/admin` → identity · `/orders`,
 |---|---|---|---|
 | POST | `/orders` | NURSE | `{patientRef, drugCode, qty, ward, room?}` → 201 order (status `PLACED`) · 409 if not enough stock |
 | GET | `/orders/{id}` | NURSE, PHARMACIST, AUDITOR | → order + status + ETA |
+| GET | `/orders/{id}/eta` | NURSE, PHARMACIST | → `{source, etaSeconds, robotId, message}`, gRPC `GetEta` behind a circuit breaker ("ETA unknown, order queued" when dispatch is down) |
 | GET | `/orders?status=&ward=` | NURSE, PHARMACIST | → page of orders |
 | POST | `/orders/{id}/delivery` | NURSE | `{robotId}` → 200, publishes `DeliveryConfirmed` |
 | GET | `/pharmacy/queue` | PHARMACIST | → orders in `PLACED` |
 | POST | `/pharmacy/orders/{id}/validate` | PHARMACIST | → 200 (`VALIDATED`), publishes `OrderValidated` + schedules `DispatchTimedOut` |
-| POST | `/pharmacy/orders/{id}/reject` | PHARMACIST | `{reason}` → 200 (`REJECTED`), stock released |
+| POST | `/pharmacy/orders/{id}/reject` | PHARMACIST | `{reason}` → 200 (`CANCELLED`), stock released |
 | POST | `/pharmacy/orders/{id}/pickup` | PHARMACIST | `{robotId}` → 200, publishes `PickupConfirmed` |
 | GET | `/formulary` | any | → drugs (cached) |
 | GET | `/formulary/{code}` | any | → drug (cached) |
 | PUT | `/formulary/{code}` | PHARMACIST | `{name, form, controlled}` → drug, evicts the cache |
 | GET | `/pharmacy/stock` | PHARMACIST | → `[{drugCode, available, reserved}]` |
 
-Order status: `PLACED → VALIDATED → ASSIGNED → PICKED_UP → COMPLETED`, plus `REJECTED`, `MANUAL_DELIVERY`.
+Order status: `PLACED → VALIDATED → ASSIGNED → PICKED_UP → DELIVERED`, plus `MANUAL_DELIVERY` and `CANCELLED`.
 
 ### dispatch-service (C) — 8083 (+ gRPC 9090)
 | Method | Path | Role | Body → Response |

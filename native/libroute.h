@@ -33,4 +33,15 @@ ROUTE_API int route(int w, int h, const uint8_t *grid,
                     int sx, int sy, int gx, int gy,
                     int *out_xy, int max_len);
 
+/* Returns non-zero when cell (x, y) is blocked. Called back into the host (Java FFM upcall). */
+typedef int (*route_blocked_fn)(int x, int y);
+
+/*
+ * Same contract as route(), but the occupancy is asked cell by cell through the callback instead of being passed
+ * as a buffer. The callback is invoked at most once per cell, only for cells the search reaches.
+ */
+ROUTE_API int route_cb(int w, int h, route_blocked_fn blocked,
+                       int sx, int sy, int gx, int gy,
+                       int *out_xy, int max_len);
+
 #endif

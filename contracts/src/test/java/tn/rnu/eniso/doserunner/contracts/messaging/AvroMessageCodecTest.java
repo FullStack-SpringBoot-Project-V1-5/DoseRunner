@@ -138,7 +138,7 @@ class AvroMessageCodecTest {
 
     @Test
     void catalogListsEveryGeneratedContractOnce() {
-        assertThat(ContractCatalog.ALL).doesNotHaveDuplicates().hasSize(13);
+        assertThat(ContractCatalog.ALL).doesNotHaveDuplicates().hasSize(14);
         assertThat(ContractCatalog.MESSAGES).containsAll(List.of(OrderPlaced.class, RobotTelemetry.class));
     }
 }

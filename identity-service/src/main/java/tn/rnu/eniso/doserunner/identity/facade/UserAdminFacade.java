@@ -46,7 +46,10 @@ public class UserAdminFacade {
 
     @Transactional
     public UserView create(String username, String password, List<String> roleNames) {
-        policy.check(username, password);
+        var problems = policy.violations(username, password);
+        if (!problems.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, String.join("; ", problems));
+        }
         var roles = UserMapper.parseRoles(roleNames);
         String normalized = CredentialPolicy.normalizeUsername(username);
         if (users.existsByUsername(normalized)) {
