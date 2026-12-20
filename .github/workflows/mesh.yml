@@ -1,0 +1,40 @@
+name: mesh
+
+# Week 3: the whole stack on kind + Istio, then deploy/istio/verify.sh (edge JWT, zero trust, strict mTLS,
+# UI login, dispatch canary, rate limit). Heavy (about 25 minutes), so it runs on demand and once a week.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+
+concurrency:
+  group: mesh-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind-istio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ISTIO_VERSION: "1.32.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - name: Install istioctl
+        run: |
+          curl -sL https://istio.io/downloadIstio | ISTIO_VERSION="$ISTIO_VERSION" sh -
+          echo "ISTIO_HOME=$PWD/istio-$ISTIO_VERSION" >> "$GITHUB_ENV"
+          echo "$PWD/istio-$ISTIO_VERSION/bin" >> "$GITHUB_PATH"
+      - name: Cluster, Istio, images and workloads
+        run: sh deploy/istio/up.sh
+      - name: Verify the mesh
+        run: sh deploy/istio/verify.sh
+      - name: Pods and recent logs on failure
+        if: failure()
+        run: |
+          kubectl -n doserunner get pods -o wide
+          for d in identity-service order-service dispatch-service dispatch-service-v2 custody-service robot-sim; do
+            echo "== $d"; kubectl -n doserunner logs "deploy/$d" -c app --tail=80 || true
+          done

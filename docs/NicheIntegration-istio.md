@@ -148,6 +148,14 @@ RAM: the kind node used **5.9 GB** with DoseRunner + the Bookinfo try-out + all 
   `ServerInterceptors.intercept(service, new TraceHeadersGrpcServerInterceptor())`. Then the gRPC hop shows in Jaeger and
   in dispatch's logs with the same traceId.
 
-### Left for week 3
-UI pages through the gateway (needs the team's UI-login decision), Envoy local rate limit, the dispatch v1/v2 canary,
-retries/timeouts/outlier detection, Grafana dashboards, and CI jobs that build the images and run `verify.sh` on kind.
+### Week 3 (done)
+| Item | Where | How |
+|---|---|---|
+| UI pages through the gateway | `gateway.yaml`, identity `UiSecurityConfiguration`, commons UI chain | one origin; identity's form login sets the `DR_TOKEN` cookie; the other services read it on `/ui/**` and redirect to `/login`. The gateway does not read the cookie, so an expired one never blocks `/login` |
+| dispatch v1/v2 canary | `deploy/k8s/services/dispatch-service-v2.yaml`, `traffic.yaml` | two Deployments behind one Service (`version` label), `DISPATCH_STRATEGY` v1 / v2; 90/10 on gRPC `GetEta`, `/fleet` and `/ui/fleet`. Promote or roll back by editing the weights |
+| timeouts, retries | `gateway.yaml`, `traffic.yaml` | gateway API routes 10 s, gRPC `GetEta` 2 s; retries only on failures that never reached the app (`connect-failure`, `refused-stream`, `unavailable`), so no POST is repeated |
+| outlier detection | `traffic.yaml` | 3 consecutive 5xx eject a pod for 30 s, at most half the pool |
+| Envoy local rate limit | `traffic.yaml` (EnvoyFilter on the ingress gateway) | 120 requests / 10 s per gateway pod, then 429 with `x-local-rate-limit: true` |
+| gRPC hop in traces | dispatch `FleetGrpcServer` | `TraceHeadersGrpcServerInterceptor` on the server (the client side was already wired) |
+| Grafana | `up.sh` installs Istio's addons | the Istio mesh / service / workload dashboards ship with the addon |
+| CI on kind | `.github/workflows/mesh.yml` | on demand and weekly: `up.sh` then `verify.sh` (step 5 checks the week 3 items) |

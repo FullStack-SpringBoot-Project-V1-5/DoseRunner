@@ -42,7 +42,7 @@ class CustodyServiceApplicationSmokeTest {
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("x-request-id", requestId);
         if (token != null) {
-            req.header("Authorization", "Bearer " + token);
+            req.header("Authorization", "Bearer " + token).header("Cookie", "DR_TOKEN=" + token);
         }
         try (HttpClient client = HttpClient.newHttpClient()) {
             return client.send(req.build(), HttpResponse.BodyHandlers.ofString());
@@ -157,10 +157,13 @@ class CustodyServiceApplicationSmokeTest {
     }
 
     @Test
-    void i2NurseCannotReadTheLedgerButTheAuditPageStaysPublic() throws Exception {
+    void i2NurseCannotReadTheLedgerAndTheAuditPageNeedsTheTokenCookie() throws Exception {
         String order = recordTwoLinks();
         assertThat(get("/custody/orders/" + order, "smoke-i2-6", TestJwt.forRoles("NURSE")).statusCode())
                 .isEqualTo(403);
-        assertThat(get("/ui/audit/" + order, "smoke-i2-7", null).statusCode()).isEqualTo(200);
+        HttpResponse<String> anonymous = get("/ui/audit/" + order, "smoke-i2-7", null);
+        assertThat(anonymous.statusCode()).isEqualTo(302);
+        assertThat(anonymous.headers().firstValue("location")).hasValueSatisfying(l -> assertThat(l).endsWith("/login"));
+        assertThat(get("/ui/audit/" + order, "smoke-i2-8", TestJwt.forRoles("NURSE")).statusCode()).isEqualTo(403);
     }
 }

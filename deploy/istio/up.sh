@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Week 2: DoseRunner in kind, every pod with an Envoy sidecar, strict mTLS, JWT at the gateway, zero-trust policies.
+# DoseRunner in kind, every pod with an Envoy sidecar, strict mTLS, JWT at the gateway, zero-trust policies,
+# and (week 3) the dispatch v1/v2 canary, timeouts, retries, outlier detection and the gateway rate limit.
 #
 #   ISTIO_HOME=~/tools/istio-1.32.0 sh deploy/istio/up.sh          # SKIP_BUILD=1 to reuse the images already in kind
 #   sh deploy/istio/verify.sh                                       # then check the policies
@@ -42,11 +43,17 @@ apply_generated configmap artemis-config \
 apply_generated secret generic identity-jwt-key --from-file=private.pem="$ROOT/deploy/compose/secrets/jwt-private.pem"
 
 step "DoseRunner workloads, then the Istio policies"
+# Week 3 pinned dispatch v1's selector to version=v1 (v2 runs beside it). A selector is immutable, so a cluster
+# created before that needs the old Deployment removed once.
+if [ "$(kubectl -n "$NS" get deployment dispatch-service -o jsonpath='{.spec.selector.matchLabels.version}' 2>/dev/null)" = "" ] \
+   && kubectl -n "$NS" get deployment dispatch-service >/dev/null 2>&1; then
+  kubectl -n "$NS" delete deployment dispatch-service
+fi
 kubectl apply -k "$ROOT/deploy/k8s"
 kubectl apply -k "$HERE/doserunner"
 kubectl -n "$NS" rollout status statefulset/postgres --timeout=300s
 kubectl -n "$NS" rollout status statefulset/artemis --timeout=300s
-for s in $SERVICES; do kubectl -n "$NS" rollout status "deployment/$s" --timeout=400s; done
+for s in $SERVICES dispatch-service-v2; do kubectl -n "$NS" rollout status "deployment/$s" --timeout=400s; done
 
 step "RequestAuthentication again, now that identity serves its JWKS"
 # istiod fetches the JWKS when the RequestAuthentication appears. If identity was not up yet, istiod keeps a
@@ -65,6 +72,7 @@ Done. Next:
   kubectl port-forward -n istio-system svc/istio-ingressgateway 8080:80
   curl -s -X POST localhost:8080/auth/login -H 'Content-Type: application/json' \
        -d '{"username":"nurse","password":"DoseRunner-2026"}'
+  open http://localhost:8080/login            # one login for every UI page (DR_TOKEN cookie)
   sh deploy/istio/verify.sh
-  istioctl dashboard kiali | jaeger | grafana
+  istioctl dashboard kiali | jaeger | grafana   # Grafana ships the Istio mesh/service/workload dashboards
 MSG

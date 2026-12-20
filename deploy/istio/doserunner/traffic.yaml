@@ -1,0 +1,116 @@
+# Week 3 traffic management: dispatch v1/v2 canary, timeouts, retries and outlier detection.
+# mTLS stays automatic (strict PeerAuthentication), so no DestinationRule sets tls.
+#
+# dispatch-service runs two Deployments behind one Service: version v1 (DISPATCH_STRATEGY=v1, nearest idle robot)
+# and version v2 (DISPATCH_STRATEGY=v2, load-aware plugin found by ServiceLoader). Both consume the same Artemis
+# queues and share the fleet database, so missions are assigned the same way whoever takes the message; the
+# canary splits the synchronous traffic: order-service's gRPC GetEta and the /fleet API and board.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: dispatch-service
+  namespace: doserunner
+spec:
+  host: dispatch-service
+  trafficPolicy:
+    connectionPool:
+      http: { http2MaxRequests: 100, maxRequestsPerConnection: 0 }
+    outlierDetection:                        # a pod that keeps failing is taken out of the pool for a while
+      consecutive5xxErrors: 3
+      interval: 10s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50
+  subsets:
+    - { name: v1, labels: { version: v1 } }
+    - { name: v2, labels: { version: v2 } }
+---
+# Calls inside the mesh to dispatch: order-service → FleetService gRPC (9090). Resilience4j in order-service keeps
+# the circuit breaker and the "ETA unknown" fallback; Envoy adds the deadline and retries on UNAVAILABLE.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: dispatch-service
+  namespace: doserunner
+spec:
+  hosts: [dispatch-service]
+  http:
+    - name: fleet-grpc
+      match: [{ port: 9090 }]
+      route:
+        - { destination: { host: dispatch-service, subset: v1, port: { number: 9090 } }, weight: 90 }
+        - { destination: { host: dispatch-service, subset: v2, port: { number: 9090 } }, weight: 10 }
+      timeout: 2s
+      retries: { attempts: 2, perTryTimeout: 800ms, retryOn: "unavailable,connect-failure,refused-stream" }
+    - name: fleet-http
+      match: [{ port: 8083 }]
+      route:
+        - { destination: { host: dispatch-service, subset: v1, port: { number: 8083 } }, weight: 90 }
+        - { destination: { host: dispatch-service, subset: v2, port: { number: 8083 } }, weight: 10 }
+      timeout: 10s
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: order-service
+  namespace: doserunner
+spec:
+  host: order-service
+  trafficPolicy:
+    outlierDetection: { consecutive5xxErrors: 3, interval: 10s, baseEjectionTime: 30s, maxEjectionPercent: 50 }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: identity-service
+  namespace: doserunner
+spec:
+  host: identity-service
+  trafficPolicy:
+    outlierDetection: { consecutive5xxErrors: 3, interval: 10s, baseEjectionTime: 30s, maxEjectionPercent: 50 }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: custody-service
+  namespace: doserunner
+spec:
+  host: custody-service
+  trafficPolicy:
+    outlierDetection: { consecutive5xxErrors: 3, interval: 10s, baseEjectionTime: 30s, maxEjectionPercent: 50 }
+---
+# Envoy local rate limit at the ingress gateway: 120 requests per 10 s per gateway pod, 429 beyond. It protects the
+# whole API before any JVM sees the burst; order-service keeps its own per-user limit on POST /orders.
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: gateway-local-rate-limit
+  namespace: istio-system
+spec:
+  workloadSelector:
+    labels: { istio: ingressgateway }
+  configPatches:
+    - applyTo: HTTP_FILTER
+      match:
+        context: GATEWAY
+        listener:
+          filterChain:
+            filter:
+              name: envoy.filters.network.http_connection_manager
+              subFilter: { name: envoy.filters.http.router }
+      patch:
+        operation: INSERT_BEFORE
+        value:
+          name: envoy.filters.http.local_ratelimit
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit
+            stat_prefix: gateway_local_rate_limit
+            token_bucket: { max_tokens: 120, tokens_per_fill: 120, fill_interval: 10s }
+            filter_enabled:
+              runtime_key: gateway_rate_limit_enabled
+              default_value: { numerator: 100, denominator: HUNDRED }
+            filter_enforced:
+              runtime_key: gateway_rate_limit_enforced
+              default_value: { numerator: 100, denominator: HUNDRED }
+            response_headers_to_add:
+              - append_action: OVERWRITE_IF_EXISTS_OR_ADD
+                header: { key: x-local-rate-limit, value: "true" }

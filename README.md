@@ -65,8 +65,11 @@ Dev credentials are defaults only; override them with env vars or a local `.env`
   `doserunner.security.public-paths`.
 - **Enabled in (I2):** identity, order, dispatch, custody. robot-sim has no HTTP API. The JWT `sub` (user id) is the
   actor: order-service stores it as `nurseId` / `pharmacistId`, and `X-User-Id` can no longer override it.
-- ⚠ **Thymeleaf pages of order, dispatch and custody (`/ui/**`) are public for now** (no login there yet, they use demo
-  actor ids). Only identity's pages have a form login. Team decision pending for the other UIs.
+- **UI pages (week 3):** one login at identity's `/login`. It sets the `DR_TOKEN` cookie (the same RS256 JWT,
+  HttpOnly, SameSite=Lax) and sends each role to its page: nurse `/ui/orders/new`, pharmacist `/ui/pharmacy/queue`,
+  operator `/ui/fleet`, auditor `/ui/audit`, admin `/ui/admin/users`. order, dispatch and custody list their pages in
+  `doserunner.security.ui-paths`; commons reads the cookie there and redirects to `/login` without a valid one.
+  Behind the Istio gateway every page shares one origin, so the cookie reaches all of them.
 - **Tests:** add `test-support` (scope `test`), `@Import(TestJwtConfiguration.class)`, then
   `.header("Authorization", TestJwt.bearer("NURSE"))`. Also `TestJwt.expired(...)`. No identity-service needed.
 - **Rate limit** (every service, no opt-in needed): a token bucket per user (JWT `sub`) or per IP when anonymous.

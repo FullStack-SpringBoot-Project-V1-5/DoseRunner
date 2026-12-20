@@ -28,7 +28,7 @@ Ports and identities:
 |---|---|---|---|
 | identity-service | 8081 | `identity-service` | ingress gateway; anyone for `GET /.well-known/jwks.json` |
 | order-service | 8082 | `order-service` | ingress gateway |
-| dispatch-service | 8083, gRPC 9090 | `dispatch-service` | ingress gateway (8083); `order-service` only (9090) |
+| dispatch-service (v1) + dispatch-service-v2 | 8083, gRPC 9090 | `dispatch-service` | ingress gateway (8083); `order-service` only (9090); 90/10 canary in `traffic.yaml` |
 | custody-service | 8084 | `custody-service` | ingress gateway |
 | robot-sim | 8085 | `robot-sim` | nobody (it only talks to Artemis) |
 | postgres | 5432 | `postgres` | identity, order, dispatch, custody |

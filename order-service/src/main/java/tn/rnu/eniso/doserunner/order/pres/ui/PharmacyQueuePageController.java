@@ -1,5 +1,6 @@
 package tn.rnu.eniso.doserunner.order.pres.ui;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
@@ -21,6 +22,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Controller
+@PreAuthorize("hasRole('PHARMACIST')")
 @RequestMapping("/ui/pharmacy")
 public class PharmacyQueuePageController {
 

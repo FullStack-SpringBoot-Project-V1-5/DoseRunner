@@ -1,5 +1,6 @@
 package tn.rnu.eniso.doserunner.order.pres.ui;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -25,6 +26,7 @@ import tn.rnu.eniso.doserunner.order.shared.error.OrderServiceException;
 import java.util.UUID;
 
 @Controller
+@PreAuthorize("hasRole('NURSE')")
 @RequestMapping("/ui/orders")
 public class NurseOrderPageController {
 

@@ -33,8 +33,8 @@ doserunner:
   # No REST endpoint yet: the /fleet API from the README will need a Bearer token as soon as it exists.
   security:
     jwks-uri: http://localhost:8081/.well-known/jwks.json
-    public-paths:
-      - /ui/**          # fleet board stays open until the UI gets its own login (team decision pending)
+    ui-paths:
+      - /ui/**          # fleet board: JWT from the DR_TOKEN cookie set at identity's login
 
 dispatch:
   strategy: ${DISPATCH_STRATEGY:v1}

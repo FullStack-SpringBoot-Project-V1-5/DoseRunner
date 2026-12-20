@@ -18,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.flash;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static org.hamcrest.Matchers.containsString;
 
@@ -50,6 +51,8 @@ class UiPagesTest {
         MvcResult login = mvc.perform(formLogin("/login").user("admin").password(SEED_PASSWORD))
                 .andExpect(authenticated().withUsername("admin").withRoles("ADMIN"))
                 .andExpect(redirectedUrl("/ui/admin/users"))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.allOf(
+                        containsString("DR_TOKEN=ey"), containsString("HttpOnly"), containsString("SameSite=Lax"))))
                 .andReturn();
         MockHttpSession session = (MockHttpSession) login.getRequest().getSession(false);
 
@@ -93,7 +96,8 @@ class UiPagesTest {
                 .andExpect(flash().attribute("message", "User 'ui-tech1' created."));
 
         mvc.perform(formLogin("/login").user("ui-tech1").password("Strong-pass-42"))
-                .andExpect(authenticated().withRoles("OPERATOR"));
+                .andExpect(authenticated().withRoles("OPERATOR"))
+                .andExpect(redirectedUrl("/ui/fleet"));
     }
 
     @Test

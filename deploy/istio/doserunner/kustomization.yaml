@@ -8,3 +8,4 @@ resources:
   - gateway.yaml
   - request-authentication.yaml
   - authorization-policies.yaml
+  - traffic.yaml
