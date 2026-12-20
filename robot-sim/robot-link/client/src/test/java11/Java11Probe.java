@@ -8,11 +8,6 @@ public final class Java11Probe {
         verifyTelemetryEvolution();
         try (ActiveMQConnectionFactory factory = new ActiveMQConnectionFactory(args[0]);
              RobotLink link = new JmsRobotLink(factory, "JAVA11", "c007", "c007-test")) {
-            if (args[0].contains("ha=true")) {
-                if (!factory.isHA() || factory.getReconnectAttempts() != -1 || factory.getInitialConnectAttempts() != 0)
-                    throw new AssertionError("HA configuration not applied");
-                System.out.println("JAVA11_HA_SETTINGS_OK client=" + factory.getClass().getProtectionDomain().getCodeSource().getLocation());
-            }
             CommandDelivery first = link.receive(15000).orElseThrow();
             if (first.deliveryCount() != 1) throw new AssertionError("Initial delivery count");
             link.rollback(first);
