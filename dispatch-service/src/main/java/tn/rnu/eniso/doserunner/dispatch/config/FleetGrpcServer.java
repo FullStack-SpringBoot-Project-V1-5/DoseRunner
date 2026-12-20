@@ -1,6 +1,7 @@
 package tn.rnu.eniso.doserunner.dispatch.config;
 
 import io.grpc.Server;
+import io.grpc.ServerInterceptors;
 import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
 import java.net.InetSocketAddress;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Component;
+import tn.rnu.eniso.doserunner.commons.trace.TraceHeadersGrpcServerInterceptor;
 import tn.rnu.eniso.doserunner.dispatch.pres.FleetGrpcService;
 
 @Component
@@ -19,7 +21,8 @@ public class FleetGrpcServer implements SmartLifecycle {
     public FleetGrpcServer(FleetGrpcService service, @Value("${dispatch.grpc.address:127.0.0.1}") String address,
                            @Value("${dispatch.grpc.port:9090}") int port) {
         if (port < 0 || port > 65535) throw new IllegalArgumentException("Invalid gRPC port");
-        server = NettyServerBuilder.forAddress(new InetSocketAddress(address, port)).addService(service).build();
+        server = NettyServerBuilder.forAddress(new InetSocketAddress(address, port))
+                .addService(ServerInterceptors.intercept(service, new TraceHeadersGrpcServerInterceptor())).build();
     }
     @Override public void start() {
         try { server.start(); running = true; }

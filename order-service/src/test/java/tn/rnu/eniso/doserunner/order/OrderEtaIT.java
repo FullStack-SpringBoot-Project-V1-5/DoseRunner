@@ -16,6 +16,8 @@ import tn.rnu.eniso.doserunner.order.support.TestStock;
 import java.util.UUID;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static tn.rnu.eniso.doserunner.order.support.AuthTokens.as;
@@ -39,7 +41,7 @@ class OrderEtaIT extends ContainersSupport {
     private JdbcTemplate jdbc;
 
     @Test
-    void withDispatchDownTheNurseGetsTheFallbackAndTheCircuitBreakerOpens() throws Exception {
+    void withDispatchDownTheNurseGetsTheFallbackAndTheOpenBreakerIsExportedForPrometheus() throws Exception {
         UUID orderId = placedOrder();
 
         for (int call = 0; call < 2; call++) {
@@ -61,6 +63,13 @@ class OrderEtaIT extends ContainersSupport {
                 .andExpect(jsonPath("$.message").value(EtaView.DISPATCH_UNREACHABLE_MESSAGE));
         mvc.perform(get("/actuator/circuitbreakers").with(as("ops-1", "OPERATOR")))
                 .andExpect(jsonPath("$.dispatch.notPermittedCalls").value(1));
+
+        mvc.perform(get("/actuator/prometheus"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString(
+                        "resilience4j_circuitbreaker_state{name=\"dispatch\",state=\"open\"} 1.0")))
+                .andExpect(content().string(containsString(
+                        "resilience4j_retry_calls_total{kind=\"failed_with_retry\",name=\"dispatch\"} 2.0")));
     }
 
     @Test

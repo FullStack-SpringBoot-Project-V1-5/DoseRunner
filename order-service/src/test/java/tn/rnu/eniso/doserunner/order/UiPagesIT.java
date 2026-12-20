@@ -1,5 +1,6 @@
 package tn.rnu.eniso.doserunner.order;
 
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -12,6 +13,7 @@ import tn.rnu.eniso.doserunner.order.facade.PlaceOrderCommand;
 import tn.rnu.eniso.doserunner.order.shared.OrderStatus;
 import tn.rnu.eniso.doserunner.order.support.ContainersSupport;
 import tn.rnu.eniso.doserunner.order.support.TestStock;
+import tn.rnu.eniso.doserunner.testsupport.TestJwt;
 
 import java.util.UUID;
 
@@ -30,6 +32,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class UiPagesIT extends ContainersSupport {
 
+    private static final Cookie NURSE = new Cookie("DR_TOKEN", TestJwt.forRoles("NURSE"));
+    private static final Cookie PHARMACIST = new Cookie("DR_TOKEN", TestJwt.forRoles("PHARMACIST"));
+
     @Autowired
     private MockMvc mvc;
 
@@ -41,7 +46,7 @@ class UiPagesIT extends ContainersSupport {
 
     @Test
     void nurseFormListsTheFormularyAndTheDeliveryWards() throws Exception {
-        mvc.perform(get("/ui/orders/new"))
+        mvc.perform(get("/ui/orders/new").cookie(NURSE))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Morphine sulfate 10 mg/mL")))
                 .andExpect(content().string(containsString("CARDIO-2")))
@@ -52,7 +57,7 @@ class UiPagesIT extends ContainersSupport {
     void nurseSubmitsAnOrderAndPharmacistValidatesItFromTheQueue() throws Exception {
         String drug = new TestStock(jdbc).newDrug(false, 4);
 
-        MvcResult placed = mvc.perform(post("/ui/orders/new")
+        MvcResult placed = mvc.perform(post("/ui/orders/new").cookie(NURSE)
                         .param("patientRef", "P-UI-1").param("drugCode", drug).param("qty", "2")
                         .param("ward", "PEDS-3").param("room", "12"))
                 .andExpect(status().is3xxRedirection())
@@ -61,15 +66,15 @@ class UiPagesIT extends ContainersSupport {
         assertThat(location).startsWith("/ui/orders/");
         UUID orderId = UUID.fromString(location.substring("/ui/orders/".length()));
 
-        mvc.perform(get(location))
+        mvc.perform(get(location).cookie(NURSE))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("P-UI-1")))
                 .andExpect(content().string(containsString("PLACED")));
-        mvc.perform(get("/ui/pharmacy/queue"))
+        mvc.perform(get("/ui/pharmacy/queue").cookie(PHARMACIST))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("P-UI-1")));
 
-        mvc.perform(post("/ui/pharmacy/orders/{id}/validate", orderId))
+        mvc.perform(post("/ui/pharmacy/orders/{id}/validate", orderId).cookie(PHARMACIST))
                 .andExpect(redirectedUrl("/ui/pharmacy/queue"))
                 .andExpect(flash().attribute("message", containsString("validated")));
 
@@ -80,12 +85,12 @@ class UiPagesIT extends ContainersSupport {
     void formErrorsAreShownOnThePage() throws Exception {
         String drug = new TestStock(jdbc).newDrug(false, 1);
 
-        mvc.perform(post("/ui/orders/new")
+        mvc.perform(post("/ui/orders/new").cookie(NURSE)
                         .param("patientRef", "").param("drugCode", drug).param("qty", "1").param("ward", "ER"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("ui/order-new"))
                 .andExpect(content().string(containsString("field-error")));
-        mvc.perform(post("/ui/orders/new")
+        mvc.perform(post("/ui/orders/new").cookie(NURSE)
                         .param("patientRef", "P-UI-2").param("drugCode", drug).param("qty", "3").param("ward", "ER"))
                 .andExpect(status().isOk())
                 .andExpect(content().string(containsString("Not enough stock")));
@@ -98,10 +103,10 @@ class UiPagesIT extends ContainersSupport {
                 new PlaceOrderCommand("P-UI-3", drug, 1, "ER", null),
                 "u-nurse").id();
 
-        mvc.perform(post("/ui/pharmacy/orders/{id}/reject", orderId).param("reason", " "))
+        mvc.perform(post("/ui/pharmacy/orders/{id}/reject", orderId).cookie(PHARMACIST).param("reason", " "))
                 .andExpect(redirectedUrl("/ui/pharmacy/queue"))
                 .andExpect(flash().attribute("error", containsString("reason")));
-        mvc.perform(post("/ui/pharmacy/orders/{id}/reject", orderId).param("reason", "wrong patient"))
+        mvc.perform(post("/ui/pharmacy/orders/{id}/reject", orderId).cookie(PHARMACIST).param("reason", "wrong patient"))
                 .andExpect(flash().attribute("message", containsString("rejected")));
 
         assertThat(orderFacade.get(orderId).status()).isEqualTo(OrderStatus.CANCELLED);
@@ -109,7 +114,7 @@ class UiPagesIT extends ContainersSupport {
 
     @Test
     void unknownOrderPageIs404() throws Exception {
-        mvc.perform(get("/ui/orders/{id}", UUID.randomUUID()))
+        mvc.perform(get("/ui/orders/{id}", UUID.randomUUID()).cookie(NURSE))
                 .andExpect(status().isNotFound())
                 .andExpect(view().name("ui/not-found"));
     }

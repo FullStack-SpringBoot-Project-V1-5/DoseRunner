@@ -36,6 +36,7 @@ import static org.assertj.core.api.Assertions.*;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "dispatch.messaging.relay-enabled=false")
 @DirtiesContext
+@org.springframework.context.annotation.Import(tn.rnu.eniso.doserunner.testsupport.TestJwtConfiguration.class)
 class FleetBoardIT {
     @Container static final PostgreSQLContainer DB = new PostgreSQLContainer("postgres:16.16");
     @Container static final GenericContainer<?> BROKER = ArtemisTestBroker.create();
@@ -64,7 +65,9 @@ class FleetBoardIT {
     HttpResponse<String> page() throws Exception {
         try (var client = HttpClient.newHttpClient()) {
             return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/ui/fleet"))
-                    .header("x-request-id", "fleet-test").build(), HttpResponse.BodyHandlers.ofString());
+                    .header("x-request-id", "fleet-test")
+                    .header("Cookie", "DR_TOKEN=" + tn.rnu.eniso.doserunner.testsupport.TestJwt.forRoles("OPERATOR"))
+                    .build(), HttpResponse.BodyHandlers.ofString());
         }
     }
 

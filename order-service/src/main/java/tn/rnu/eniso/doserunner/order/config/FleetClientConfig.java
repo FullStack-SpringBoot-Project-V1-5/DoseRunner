@@ -2,8 +2,11 @@ package tn.rnu.eniso.doserunner.order.config;
 
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
-import io.github.resilience4j.retry.Retry;
+import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
+import io.github.resilience4j.micrometer.tagged.TaggedRetryMetrics;
 import io.github.resilience4j.retry.RetryConfig;
+import io.github.resilience4j.retry.RetryRegistry;
+import io.micrometer.core.instrument.binder.MeterBinder;
 import io.grpc.ManagedChannel;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
@@ -45,15 +48,30 @@ public class FleetClientConfig {
     }
 
     @Bean
-    public FleetEtaClient fleetEtaClient(ManagedChannel fleetChannel, CircuitBreakerRegistry circuitBreakers,
-                                         FleetClientProperties properties) {
-        Retry retry = Retry.of(FleetEtaClient.CIRCUIT_BREAKER_NAME, RetryConfig.custom()
+    public RetryRegistry retryRegistry(FleetClientProperties properties) {
+        return RetryRegistry.of(RetryConfig.custom()
                 .maxAttempts(properties.maxAttempts())
                 .waitDuration(properties.retryWait())
                 .retryOnException(FleetClientConfig::isTransient)
                 .build());
+    }
+
+    @Bean
+    public FleetEtaClient fleetEtaClient(ManagedChannel fleetChannel, CircuitBreakerRegistry circuitBreakers,
+                                         RetryRegistry retries, FleetClientProperties properties) {
         return new FleetEtaClient(fleetChannel, properties.deadline(),
-                circuitBreakers.circuitBreaker(FleetEtaClient.CIRCUIT_BREAKER_NAME), retry);
+                circuitBreakers.circuitBreaker(FleetEtaClient.CIRCUIT_BREAKER_NAME),
+                retries.retry(FleetEtaClient.CIRCUIT_BREAKER_NAME));
+    }
+
+    @Bean
+    public MeterBinder circuitBreakerMetrics(CircuitBreakerRegistry circuitBreakers) {
+        return TaggedCircuitBreakerMetrics.ofCircuitBreakerRegistry(circuitBreakers);
+    }
+
+    @Bean
+    public MeterBinder retryMetrics(RetryRegistry retries) {
+        return TaggedRetryMetrics.ofRetryRegistry(retries);
     }
 
     static boolean isTransient(Throwable error) {

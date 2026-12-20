@@ -28,7 +28,7 @@ metadata:
 spec:
   replicas: 1
   selector:
-    matchLabels: { app: dispatch-service }
+    matchLabels: { app: dispatch-service, version: v1 }
   template:
     metadata:
       labels: { app: dispatch-service, version: v1 }
@@ -43,11 +43,15 @@ spec:
           imagePullPolicy: IfNotPresent        # loaded into kind with 'kind load docker-image'
           ports:
             - { containerPort: 8083, name: http }
+            - { containerPort: 9090, name: grpc }
           envFrom:
             - configMapRef: { name: doserunner-common }
           env:
             - { name: SERVER_PORT, value: "8083" }
             - { name: OTEL_SERVICE_NAME, value: dispatch-service }
+            - { name: DISPATCH_STRATEGY, value: v1 }
+            - { name: DISPATCH_ROUTING_PLANNER, value: native }      # libroute A* through FFM (in the image)
+            - { name: DISPATCH_GRPC_ADDRESS, value: 0.0.0.0 }        # Envoy forwards inbound calls to the pod IP
             - { name: SPRING_ARTEMIS_USER, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_USER } } }
             - { name: SPRING_ARTEMIS_PASSWORD, valueFrom: { secretKeyRef: { name: doserunner-db, key: ARTEMIS_PASSWORD } } }
             - { name: SPRING_DATASOURCE_URL, value: "jdbc:postgresql://postgres:5432/fleet" }

@@ -14,7 +14,10 @@ spec:
       forwardOriginalToken: true             # the services validate it again and read the roles
 ---
 # A bad or expired token is already refused (401) by RequestAuthentication. A request with no token at all would
-# pass it, so this policy refuses it (403), except for the two endpoints that issue / publish the keys.
+# pass it, so this policy refuses it (403), except for the two endpoints that issue / publish the keys and the
+# browser pages. The pages carry the JWT in the DR_TOKEN cookie, not in Authorization: each app checks that cookie
+# (commons' UI chain) and sends a browser without a valid one to /login. The gateway does not read the cookie,
+# so an expired one can never lock a user out of the login page.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -26,7 +29,7 @@ spec:
   action: DENY
   rules:
     - from: [{ source: { notRequestPrincipals: ["*"] } }]
-      to: [{ operation: { notPaths: ["/auth/login", "/.well-known/jwks.json"] } }]
+      to: [{ operation: { notPaths: ["/auth/login", "/.well-known/jwks.json", "/login", "/logout", "/css/*", "/ui/*"] } }]
 ---
 # Coarse role check at the edge: the user admin API needs an ADMIN token. Fine-grained checks stay in @PreAuthorize.
 apiVersion: security.istio.io/v1

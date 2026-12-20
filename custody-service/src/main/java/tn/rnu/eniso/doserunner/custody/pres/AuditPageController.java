@@ -1,5 +1,6 @@
 package tn.rnu.eniso.doserunner.custody.pres;
 
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -12,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 
 /** Thymeleaf audit page: the timeline of one order's custody chain with a VALID / INVALID badge. */
 @Controller
+@PreAuthorize("hasAnyRole('AUDITOR', 'PHARMACIST')")
 public class AuditPageController {
 
     private final CustodyFacade facade;

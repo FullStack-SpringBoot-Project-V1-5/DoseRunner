@@ -132,6 +132,25 @@ class FleetEtaClientTest {
     }
 
     @Test
+    void halfTheAttemptsHittingTheDeadlineOpenTheBreakerEvenThoughEachRetryAnswered() {
+        AtomicInteger attempt = new AtomicInteger();
+        DispatchBehaviour answering = replying(true, 9, "R-02");
+        behaviour.set((request, reply) -> {
+            if (attempt.getAndIncrement() % 2 == 0) {
+                sleep(Duration.ofMillis(300));
+            }
+            answering.answer(request, reply);
+        });
+
+        assertThat(client.estimate(ORDER_ID, "ER", null, 1, 1, false)).isEqualTo(EtaEstimate.available(9, "R-02"));
+        assertThat(client.estimate(ORDER_ID, "ER", null, 1, 1, false)).isEqualTo(EtaEstimate.available(9, "R-02"));
+
+        assertThat(circuitBreaker.getMetrics().getFailureRate()).isEqualTo(50f);
+        assertThat(circuitBreaker.getState()).isEqualTo(CircuitBreaker.State.OPEN);
+        assertThat(client.estimate(ORDER_ID, "ER", null, 1, 1, false)).isEqualTo(EtaEstimate.dispatchUnreachable());
+    }
+
+    @Test
     void theCircuitClosesAgainOnceDispatchAnswers() {
         useClientWith(Duration.ofMillis(100));
         behaviour.set(failingWith(Status.UNAVAILABLE));
@@ -151,7 +170,7 @@ class FleetEtaClientTest {
                 Duration.ofMillis(10), 50, 10, 4, waitInOpenState);
         FleetClientConfig config = new FleetClientConfig();
         CircuitBreakerRegistry registry = config.circuitBreakerRegistry(properties);
-        client = config.fleetEtaClient(channel, registry, properties);
+        client = config.fleetEtaClient(channel, registry, config.retryRegistry(properties), properties);
         circuitBreaker = registry.circuitBreaker(FleetEtaClient.CIRCUIT_BREAKER_NAME);
     }
 

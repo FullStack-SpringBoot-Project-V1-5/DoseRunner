@@ -21,15 +21,43 @@ spec:
   hosts: ["*"]
   gateways: [doserunner]
   http:
+    # Browser pages first (longest prefixes win by order): one origin for every UI, so identity's DR_TOKEN cookie
+    # reaches the other services' pages.
+    - name: identity-ui
+      match: [{ uri: { exact: /login } }, { uri: { exact: /logout } }, { uri: { prefix: /ui/admin } },
+              { uri: { prefix: /ui/forbidden } }, { uri: { prefix: /css } }]
+      route: [{ destination: { host: identity-service, port: { number: 8081 } } }]
+    - name: order-ui
+      match: [{ uri: { prefix: /ui/orders } }, { uri: { prefix: /ui/pharmacy } }]
+      route: [{ destination: { host: order-service, port: { number: 8082 } } }]
+    - name: dispatch-ui
+      match: [{ uri: { prefix: /ui/fleet } }]
+      route:
+        - { destination: { host: dispatch-service, subset: v1, port: { number: 8083 } }, weight: 90 }
+        - { destination: { host: dispatch-service, subset: v2, port: { number: 8083 } }, weight: 10 }
+    - name: custody-ui
+      match: [{ uri: { prefix: /ui/audit } }]
+      route: [{ destination: { host: custody-service, port: { number: 8084 } } }]
+    # REST API. Retries only on failures where the request never reached the app, so a POST is never repeated.
     - name: identity
       match: [{ uri: { prefix: /auth } }, { uri: { prefix: /admin } }, { uri: { prefix: /.well-known } }]
       route: [{ destination: { host: identity-service, port: { number: 8081 } } }]
+      timeout: 10s
+      retries: { attempts: 2, perTryTimeout: 4s, retryOn: "connect-failure,refused-stream,unavailable" }
     - name: order
       match: [{ uri: { prefix: /orders } }, { uri: { prefix: /pharmacy } }, { uri: { prefix: /formulary } }]
       route: [{ destination: { host: order-service, port: { number: 8082 } } }]
-    - name: dispatch                         # week 3: v1/v2 subsets for the dispatch-strategy-v2 canary
+      timeout: 10s
+      retries: { attempts: 2, perTryTimeout: 4s, retryOn: "connect-failure,refused-stream,unavailable" }
+    - name: dispatch                         # canary: strategy v2 gets 10 % (destination-rules.yaml has the subsets)
       match: [{ uri: { prefix: /fleet } }]
-      route: [{ destination: { host: dispatch-service, port: { number: 8083 } } }]
+      route:
+        - { destination: { host: dispatch-service, subset: v1, port: { number: 8083 } }, weight: 90 }
+        - { destination: { host: dispatch-service, subset: v2, port: { number: 8083 } }, weight: 10 }
+      timeout: 10s
+      retries: { attempts: 2, perTryTimeout: 4s, retryOn: "connect-failure,refused-stream,unavailable" }
     - name: custody
       match: [{ uri: { prefix: /custody } }]
       route: [{ destination: { host: custody-service, port: { number: 8084 } } }]
+      timeout: 10s
+      retries: { attempts: 2, perTryTimeout: 4s, retryOn: "connect-failure,refused-stream,unavailable" }

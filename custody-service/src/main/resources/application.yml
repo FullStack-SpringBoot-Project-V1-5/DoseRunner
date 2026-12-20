@@ -25,8 +25,8 @@ doserunner:
   # I2: JWT resource server (commons/sec). Compose sets DOSERUNNER_SECURITY_JWKSURI to identity-service.
   security:
     jwks-uri: http://localhost:8081/.well-known/jwks.json
-    public-paths:
-      - /ui/**          # audit page stays open until the UI gets its own login (team decision pending)
+    ui-paths:
+      - /ui/**          # audit pages: JWT from the DR_TOKEN cookie set at identity's login
 
 custody:
   messaging:

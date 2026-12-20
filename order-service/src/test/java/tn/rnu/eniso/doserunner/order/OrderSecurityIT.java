@@ -21,6 +21,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.redirectedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 import static tn.rnu.eniso.doserunner.order.support.AuthTokens.as;
 import static tn.rnu.eniso.doserunner.order.support.AuthTokens.nurse;
@@ -127,9 +128,14 @@ class OrderSecurityIT extends ContainersSupport {
     }
 
     @Test
-    void healthAndUiPagesStayReachableWithoutAToken() throws Exception {
+    void healthIsPublicAndUiPagesNeedTheTokenCookie() throws Exception {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
-        mvc.perform(get("/ui/orders/new")).andExpect(status().isOk());
+        mvc.perform(get("/ui/orders/new")).andExpect(status().is3xxRedirection())
+                .andExpect(redirectedUrl("/login"));
+        mvc.perform(get("/ui/orders/new").cookie(new jakarta.servlet.http.Cookie("DR_TOKEN",
+                tn.rnu.eniso.doserunner.testsupport.TestJwt.forRoles("PHARMACIST")))).andExpect(status().isForbidden());
+        mvc.perform(get("/ui/orders/new").cookie(new jakarta.servlet.http.Cookie("DR_TOKEN",
+                tn.rnu.eniso.doserunner.testsupport.TestJwt.forRoles("NURSE")))).andExpect(status().isOk());
     }
 
     private static String orderJson(String drugCode) {

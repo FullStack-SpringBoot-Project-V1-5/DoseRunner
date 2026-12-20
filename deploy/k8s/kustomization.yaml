@@ -11,5 +11,6 @@ resources:
   - services/identity-service.yaml
   - services/order-service.yaml
   - services/dispatch-service.yaml
+  - services/dispatch-service-v2.yaml
   - services/custody-service.yaml
   - services/robot-sim.yaml

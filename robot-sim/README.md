@@ -143,11 +143,6 @@ For isolated HTTP smoke tests only, disable `sim.listener-enabled`,
 `sim.scheduling-enabled`, and the JMS health indicator. Normal runtime requires
 external Artemis. No public command/state management API was added.
 
-C018 adds an isolated, opt-in replicated pair and HA client URL. See
-[Artemis HA](../docs/C018_ARTEMIS_HA.md) for synchronization readiness,
-container-network endpoints and transaction/restart limitations. The default
-single-broker Compose deployment is preserved; mission failover is C019.
-
 ## Verification
 
 ```sh

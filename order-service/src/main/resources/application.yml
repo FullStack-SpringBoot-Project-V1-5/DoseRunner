@@ -27,7 +27,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,circuitbreakers
+        include: health,info,circuitbreakers,prometheus
   endpoint:
     health:
       probes:
@@ -52,5 +52,7 @@ doserunner:
   security:
     jwks-uri: http://localhost:8081/.well-known/jwks.json
     public-paths:
-      - /ui/**
       - /css/**
+      - /actuator/prometheus
+    ui-paths:
+      - /ui/**          # nurse and pharmacist pages: JWT from the DR_TOKEN cookie set at identity's login

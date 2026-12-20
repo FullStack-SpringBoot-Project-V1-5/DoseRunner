@@ -53,6 +53,17 @@ public class AuthFacade {
         return new TokenResponse(token.value(), "Bearer", token.expiresIn().toSeconds());
     }
 
+    /** Token for a user the UI form login has already authenticated; it becomes the DR_TOKEN cookie. */
+    @Transactional(readOnly = true)
+    public TokenResponse tokenFor(String username) {
+        AppUser user = users.findByUsername(CredentialPolicy.normalizeUsername(username))
+                .filter(AppUser::isEnabled)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, INVALID_CREDENTIALS));
+        TokenIssuer.IssuedToken token = tokenIssuer.issue(user.getId().toString(), user.getUsername(),
+                UserMapper.roleNames(user));
+        return new TokenResponse(token.value(), "Bearer", token.expiresIn().toSeconds());
+    }
+
     @Transactional(readOnly = true)
     public MeView me(UUID userId) {
         return users.findById(userId).map(UserMapper::toMe)

@@ -67,9 +67,11 @@ class DispatchServiceApplicationSmokeTest extends PostgresTestSupport {
     }
 
     @Test
-    void i2ExpiredTokenIs401AndFleetBoardStaysPublic() throws Exception {
+    void i2ExpiredTokenIs401AndFleetBoardNeedsTheTokenCookie() throws Exception {
         assertThat(send("/fleet/robots", TestJwt.expired("OPERATOR")).statusCode()).isEqualTo(401);
-        assertThat(send("/ui/fleet", null).statusCode()).isEqualTo(200);
+        assertThat(send("/ui/fleet", null).statusCode()).isEqualTo(302);
+        assertThat(send("/ui/fleet", TestJwt.forRoles("NURSE")).statusCode()).isEqualTo(403);
+        assertThat(send("/ui/fleet", TestJwt.forRoles("OPERATOR")).statusCode()).isEqualTo(200);
     }
 
     @Test
@@ -86,7 +88,7 @@ class DispatchServiceApplicationSmokeTest extends PostgresTestSupport {
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                 .header("x-request-id", "smoke-i2");
         if (token != null) {
-            req.header("Authorization", "Bearer " + token);
+            req.header("Authorization", "Bearer " + token).header("Cookie", "DR_TOKEN=" + token);
         }
         try (HttpClient client = HttpClient.newHttpClient()) {
             return client.send(req.build(), HttpResponse.BodyHandlers.ofString());

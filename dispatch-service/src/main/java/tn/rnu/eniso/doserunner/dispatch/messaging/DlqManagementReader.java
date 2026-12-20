@@ -18,7 +18,7 @@ public class DlqManagementReader {
             @Value("${spring.artemis.user}") String user,
             @Value("${spring.artemis.password}") String password) {
         this.factory = new ActiveMQConnectionFactory(url);
-        // Keep the configured HA connectors, but never inherit unlimited business-client retries.
+        // A management read must fail fast instead of inheriting the business client's unlimited retries.
         factory.setInitialConnectAttempts(0);
         factory.setReconnectAttempts(0);
         factory.setCallTimeout(1000);

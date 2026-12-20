@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# Week 2: proves the Istio policies on the running kind cluster (after deploy/istio/up.sh).
+# Proves the Istio policies on the running kind cluster (after deploy/istio/up.sh).
 #
 #   sh deploy/istio/verify.sh            exit code 0 = every check passed
 #
@@ -7,6 +7,7 @@
 # 2. mesh: a pod with a sidecar but an unknown service account gets 403 (HTTP) or a closed connection (TCP)
 # 3. mTLS: a pod without a sidecar (plain text) is reset by the receiving Envoy
 # 4. allowed paths still work: order-service may open dispatch's gRPC port, not identity's /auth/me
+# 5. week 3: UI pages need the DR_TOKEN cookie, dispatch v1/v2 run their strategies, the gateway rate-limits bursts
 # Needs: kubectl, curl. Test pods are deleted at the end.
 set -u
 
@@ -123,6 +124,23 @@ expect 200 "$(http_from deploy/order-service app http://identity-service:8081/.w
 expect 403 "$(http_from deploy/order-service app http://identity-service:8081/auth/me)" "order-service → identity /auth/me (not its business)"
 code=$(tcp_from deploy/robot-sim app artemis:61616)
 [ "$code" = 28 ] && ok "robot-sim → artemis:61616: connection open" || ko "robot-sim → artemis:61616: closed (curl exit $code)"
+
+step "5. Week 3: UI login, dispatch canary, gateway rate limit"
+expect 302 "$(curl -s -o /dev/null -w '%{http_code}' "$GW/ui/orders/new")" "GET /ui/orders/new, no cookie → redirect to /login"
+expect 200 "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: DR_TOKEN=$NURSE" "$GW/ui/orders/new")" "GET /ui/orders/new, NURSE cookie"
+expect 403 "$(curl -s -o /dev/null -w '%{http_code}' -H "Cookie: DR_TOKEN=$NURSE" "$GW/ui/audit")" "GET /ui/audit, NURSE cookie (auditor page)"
+expect 200 "$(curl -s -o /dev/null -w '%{http_code}' "$GW/login")" "GET /login, no token"
+info=$(kubectl -n "$NS" exec deploy/dispatch-service-v2 -c app -- curl -s --max-time 5 http://localhost:8083/actuator/info 2>/dev/null)
+case "$info" in *'"version":"v2"'*) ok "dispatch-service-v2 runs strategy v2";; *) ko "dispatch-service-v2 does not report strategy v2: $info";; esac
+info=$(kubectl -n "$NS" exec deploy/dispatch-service -c app -- curl -s --max-time 5 http://localhost:8083/actuator/info 2>/dev/null)
+case "$info" in *'"version":"v1"'*) ok "dispatch-service (v1) runs strategy v1";; *) ko "dispatch-service does not report strategy v1: $info";; esac
+subsets=$(kubectl -n "$NS" get destinationrule dispatch-service -o jsonpath='{.spec.subsets[*].name}' 2>/dev/null)
+[ "$subsets" = "v1 v2" ] && ok "DestinationRule dispatch-service has subsets v1 and v2" || ko "dispatch subsets: '$subsets'"
+limited=0
+for _ in $(seq 1 200); do
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$GW/.well-known/jwks.json")" = 429 ] && { limited=1; break; }
+done
+[ "$limited" = 1 ] && ok "gateway local rate limit answers 429 under a burst" || ko "no 429 after 200 quick requests"
 
 echo
 if [ "$fail" -eq 0 ]; then printf '\033[32mIstio policies verified.\033[0m\n'; else printf '\033[31mSome checks failed.\033[0m\n'; fi
