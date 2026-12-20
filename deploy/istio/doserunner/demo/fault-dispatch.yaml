@@ -1,0 +1,27 @@
+# Demo moment 1: Istio delays half of order-service's GetEta calls to dispatch by 5 s. The client's 1 s deadline
+# fails them, order-service's circuit breaker opens, and new orders show "ETA unknown" instead of hanging.
+# Not in the kustomization. It replaces the dispatch-service VirtualService from traffic.yaml while it is applied:
+#   kubectl apply -f deploy/istio/doserunner/demo/fault-dispatch.yaml     start the fault
+#   kubectl apply -k deploy/istio/doserunner                              back to normal
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata:
+  name: dispatch-service
+  namespace: doserunner
+spec:
+  hosts: [dispatch-service]
+  http:
+    - name: fleet-grpc
+      match: [{ port: 9090 }]
+      fault:
+        delay: { fixedDelay: 5s, percentage: { value: 50 } }
+      route:
+        - { destination: { host: dispatch-service, subset: v1, port: { number: 9090 } }, weight: 90 }
+        - { destination: { host: dispatch-service, subset: v2, port: { number: 9090 } }, weight: 10 }
+      timeout: 1s
+    - name: fleet-http
+      match: [{ port: 8083 }]
+      route:
+        - { destination: { host: dispatch-service, subset: v1, port: { number: 8083 } }, weight: 90 }
+        - { destination: { host: dispatch-service, subset: v2, port: { number: 8083 } }, weight: 10 }
+      timeout: 10s

@@ -84,6 +84,21 @@ result must be cast to `(int)`. Without the casts you get `WrongMethodTypeExcept
 | Native copies of the secret key are zeroed (`fill(0)`) before the arena closes | Freed memory is not cleared by the allocator; don't leave key bytes behind |
 | `KeyPair` clones its arrays and redacts the secret key in `toString()` | Keeps the key out of logs and away from aliasing bugs |
 
+### What happens if a pointer escapes its arena (and how it is tested)
+A `MemorySegment` carries its arena's scope. Once the arena is closed, the scope is dead, and every access through
+the segment is checked against it:
+
+| Misuse | Result | Test |
+|---|---|---|
+| Keep a segment after its `try (Arena arena = Arena.ofConfined())` block and read it | `IllegalStateException` ("Already closed"), never a read of freed memory | `ArenaLifetimeTest.aSegmentThatEscapesItsArenaCannotBeReadAfterTheArenaCloses` |
+| Hand a confined segment to another thread | `WrongThreadException` | `ArenaLifetimeTest.aConfinedSegmentCannotBeUsedFromAnotherThread` |
+| Read past the allocated size | `IndexOutOfBoundsException` | `ArenaLifetimeTest.readingPastTheEndOfASegmentIsRefused` |
+| C keeps the raw address after the call returns (libroute storing a pointer) | not checked by Java: the address is just a number to C. We prevent it by design: libroute has no global state and never keeps a pointer past the call | review of `native/libroute.c`, C tests (`test_route.c`) in `Dockerfile.native` |
+
+The last row is the honest limit: FFM makes Java-side misuse fail loudly, but it cannot stop C code from keeping an
+address. That is why no segment leaves `Sodium` or `LibRoute`, and why the upcall stub is allocated in the same per-call arena,
+which stays open for the whole native call that can invoke it. ADR: [0005-ffm-over-jni.md](adr/0005-ffm-over-jni.md).
+
 ---
 
 ## 4. What custody-service does with it

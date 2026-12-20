@@ -17,7 +17,8 @@ two robots. What the system needs from its broker:
 3. **Duplicate suppression** for producers that retry after a crash (outbox relays).
 4. **Selective subscriptions.** Dispatch only wants `OrderValidated` and `DispatchDecision`, not every event.
 5. **Transactions with the database** of each service, through Spring's JMS support.
-6. **Failover** without losing a command (C018/C019), on student laptops and later in kind.
+6. **Failover** without losing a command, on student laptops and later in kind (week 3: a single persistent
+   broker is enough at our scale; the live/backup pair was removed to keep the stack small).
 
 ## Decision
 Use **Apache Artemis 2.44** with the JMS 2.0 API (`spring-boot-starter-artemis`), one broker configuration
@@ -31,7 +32,7 @@ built-in broker feature:
 | 3. duplicates | duplicate detection on `_AMQ_DUPL_ID` (`order:dispatch-decision:<eventId>`, `robot-sim:mission-aborted:<id>`, …) | outbox relays of order, dispatch, robot-sim |
 | 4. selective subscriptions | multicast address with one queue per service and a JMS selector filter | `doserunner.events` → `dispatch-service` queue filter |
 | 5. DB transactions | transacted JMS sessions: the message is acknowledged only after the database commit; a failure rolls back and redelivers | every `@JmsListener` |
-| 6. failover | live/backup pair with replication, clients on `ha=true&reconnectAttempts=-1` | `ha.xml`, C018/C019 |
+| 6. failover | dropped in week 3: one broker, persistent journal, clients on `reconnectAttempts=-1`. A lost broker delays messages but loses none that were committed | `broker.xml` |
 
 ## Alternatives considered
 **Apache Kafka.** It is the reference for high-throughput streams, durable logs and replay. Here it would cost more
@@ -45,7 +46,7 @@ than it gives:
   which multiplies topics and the ordering questions between them.
 - **Duplicates.** Kafka's idempotent producer only covers retries inside one producer session. Our relays restart
   after a crash, which needs our own deduplication anyway; Artemis keeps an ID cache per address.
-- **Footprint.** A Kafka cluster with KRaft and replication factor 3 is heavier than an Artemis pair on a laptop
+- **Footprint.** A Kafka cluster with KRaft and replication factor 3 is heavier than one Artemis broker on a laptop
   that also runs Postgres, five services, Istio and a ROS container.
 - **Volume.** One order is about ten events; telemetry is one small message per robot per tick (19 bytes in
   Avro). Kafka's throughput is not needed.

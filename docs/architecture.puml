@@ -1,0 +1,67 @@
+@startuml architecture
+' DoseRunner architecture. Render: plantuml -tpng docs/architecture.puml  (writes docs/architecture.png)
+title DoseRunner: hospital medication delivery by robot
+
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam ArrowColor #444444
+skinparam rectangle {
+  BorderColor #555555
+}
+
+actor "Nurse" as nurse
+actor "Pharmacist" as pharm
+actor "Operator / Auditor" as ops
+
+rectangle "kind cluster, namespace doserunner: Istio sidecar on every pod, mTLS STRICT, zero-trust AuthorizationPolicies" as mesh #F7F9FC {
+
+  rectangle "Istio ingress gateway\nJWT check (RequestAuthentication)\nlocal rate limit 120 req / 10 s\nroutes /auth /orders /fleet /custody /ui/*" as gw #E3ECF7
+
+  rectangle "identity-service :8081\n(A: Mouheb)\nlogin, RS256 JWT, JWKS\nDR_TOKEN cookie for the UI" as identity #FFFFFF
+  rectangle "order-service :8082\n(B: Chbel)\norder saga + outbox\nResilience4j breaker on GetEta" as order #FFFFFF
+  rectangle "dispatch-service :8083 / gRPC :9090\n(C: Gueddes)\nv1 90 % | v2 10 % (canary)\nstrategy plugins via ServiceLoader\nlibroute A* through FFM" as dispatch #FFFFFF
+  rectangle "custody-service :8084\n(D: Chouket)\nhash-chained ledger\nEd25519 via libsodium (FFM)" as custody #FFFFFF
+  rectangle "robot-sim\n(C)\nsimulated fleet" as sim #FFFFFF
+
+  queue "Apache Artemis :61616\n(C)\ndoserunner.events (multicast)\nrobot.commands (anycast)\nrobot.telemetry (multicast)\nDLQ, duplicate detection,\nscheduled delivery (T+120 s)" as artemis #FFF6E5
+
+  database "PostgreSQL\none database per service\nidentity | orders | fleet | custody" as pg #EEF7EE
+}
+
+rectangle "ros-bridge (R: Knani)\nROSJava node, Java 11\nturtlesim, optional" as ros #F2F2F2
+
+nurse --> gw : HTTPS (JWT / cookie)
+pharm --> gw
+ops --> gw
+
+gw --> identity
+gw --> order
+gw --> dispatch
+gw --> custody
+
+order --> dispatch : gRPC GetEta\n(Avro marshaller,\n1 s deadline)
+order --> identity : JWKS
+dispatch ..> identity : JWKS
+custody ..> identity : JWKS
+
+order <--> artemis : Avro events\n(OrderPlaced, OrderValidated,\nDispatchTimedOut, ...)
+dispatch <--> artemis : RobotAssigned, MissionAborted,\nMissionCommand / RobotTelemetry
+custody <-- artemis : chain links
+sim <--> artemis : commands / telemetry
+ros ..> artemis : same contract\nas robot-sim
+
+identity --> pg
+order --> pg
+dispatch --> pg
+custody --> pg
+
+legend right
+  Niche technologies
+  A Istio: gateway, mTLS, policies, canary, retries
+  B Avro: every event and gRPC payload, CI compat gate
+  C Artemis: queues, DLQ, scheduled timeout
+  D FFM: libsodium + libroute without JNI
+  R ROSJava: bridge to ROS turtlesim
+endlegend
+@enduml

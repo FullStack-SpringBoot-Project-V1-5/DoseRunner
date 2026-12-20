@@ -13,8 +13,9 @@ metadata:
 spec:
   host: dispatch-service
   trafficPolicy:
-    connectionPool:
-      http: { http2MaxRequests: 100, maxRequestsPerConnection: 0 }
+    connectionPool:                          # beyond these, Envoy answers 503 at once instead of queueing
+      tcp: { maxConnections: 100, connectTimeout: 2s }
+      http: { http1MaxPendingRequests: 50, http2MaxRequests: 100 }
     outlierDetection:                        # a pod that keeps failing is taken out of the pool for a while
       consecutive5xxErrors: 3
       interval: 10s
@@ -24,8 +25,10 @@ spec:
     - { name: v1, labels: { version: v1 } }
     - { name: v2, labels: { version: v2 } }
 ---
-# Calls inside the mesh to dispatch: order-service → FleetService gRPC (9090). Resilience4j in order-service keeps
-# the circuit breaker and the "ETA unknown" fallback; Envoy adds the deadline and retries on UNAVAILABLE.
+# Calls inside the mesh to dispatch: order-service → FleetService gRPC (9090). Retries are capped across both layers
+# (docs/adr/0006-resilience-app-vs-mesh.md): Resilience4j makes at most 2 attempts with a 1 s deadline each, Envoy at
+# most 2 tries per attempt inside that deadline, so dispatch sees at most 4 tries per GetEta, never 9. GetEta is a
+# read, so a retry after a reset cannot do anything twice. The circuit breaker stays in the app, where the fallback is.
 apiVersion: networking.istio.io/v1
 kind: VirtualService
 metadata:
@@ -39,8 +42,8 @@ spec:
       route:
         - { destination: { host: dispatch-service, subset: v1, port: { number: 9090 } }, weight: 90 }
         - { destination: { host: dispatch-service, subset: v2, port: { number: 9090 } }, weight: 10 }
-      timeout: 2s
-      retries: { attempts: 2, perTryTimeout: 800ms, retryOn: "unavailable,connect-failure,refused-stream" }
+      timeout: 1s
+      retries: { attempts: 1, perTryTimeout: 450ms, retryOn: "unavailable,connect-failure,refused-stream,reset" }
     - name: fleet-http
       match: [{ port: 8083 }]
       route:

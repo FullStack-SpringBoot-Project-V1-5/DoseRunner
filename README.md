@@ -168,8 +168,9 @@ excluded. Integration tests start PostgreSQL and Artemis with Testcontainers and
 | **Total** | **480** | **178** |
 
 End to end, against the running stack: `deploy/compose/week1-gate.sh` (login → order → validation → Artemis →
-robot, one traceId), `deploy/istio/verify.sh` (12 mesh checks: mTLS, JWT, AuthorizationPolicy 403s) and the C019
-broker failover probe.
+robot, one traceId) and `deploy/istio/verify.sh` (mTLS, JWT, AuthorizationPolicy 403s, and in step 5 the week 3 UI
+login, canary and rate limit). The third end-to-end check counted on 2026-12-18, the C019 broker failover probe,
+was removed with the Artemis HA pair in week 3.
 
 ## Avro: schemas, evolution and size
 All messages on Artemis and both gRPC calls are Avro (`contracts/src/main/avro`, frozen at `v0.1-contracts`;
@@ -211,8 +212,23 @@ The body is 5× smaller because field names are never sent: the schema carries t
 per second that is 22.8 KB/min instead of 53.2 KB/min. The schema also gives a compile-time type, defaults and a
 compatibility check, which JSON does not.
 
+## Architecture
+Source: [docs/architecture.puml](docs/architecture.puml) (render with `plantuml -tpng docs/architecture.puml`).
+Five services behind one Istio gateway, Avro on every message and gRPC call, Artemis for the saga's events and the
+robot commands, FFM for the native crypto and route planner, one PostgreSQL database per service.
+
+| Decision | ADR |
+|---|---|
+| Contracts v0.1 | [0001](docs/adr/0001-contracts-v0.1.md) |
+| Initial dispatch acceptance | [0002](docs/adr/0002-initial-dispatch-acceptance.md) |
+| Artemis rather than Kafka | [0003](docs/adr/0003-artemis-over-kafka.md) |
+| Avro rather than Protobuf on gRPC | [0004](docs/adr/0004-avro-over-protobuf-for-grpc.md) |
+| FFM rather than JNI | [0005](docs/adr/0005-ffm-over-jni.md) |
+| Resilience in the app and in the mesh, retries capped | [0006](docs/adr/0006-resilience-app-vs-mesh.md) |
+
 ## Docs
 - [CONTRIBUTING.md](CONTRIBUTING.md) — branches, Conventional Commits, review rules, Definition of Done
+- [docs/qa-prep.md](docs/qa-prep.md) — expected questions for the demo, with where to point in the repo
 - `docs/adr/` — architecture decision records
 - `docs/journal/` — weekly journals
 - `docs/NicheIntegration-*.md` — one per niche technology
