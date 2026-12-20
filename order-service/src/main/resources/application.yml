@@ -53,6 +53,6 @@ doserunner:
     jwks-uri: http://localhost:8081/.well-known/jwks.json
     public-paths:
       - /css/**
+      - /actuator/prometheus
     ui-paths:
       - /ui/**          # nurse and pharmacist pages: JWT from the DR_TOKEN cookie set at identity's login
-      - /actuator/prometheus
