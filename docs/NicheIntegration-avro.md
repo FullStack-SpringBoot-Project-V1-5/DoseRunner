@@ -317,3 +317,65 @@ timeout (`dispatch_timeout_outbox`) by `(order, attempt)`; attempt 0 is the init
 Tests: `DispatchArbitrationBOTest` (27), `SagaEventListenerTest` (16), `DispatchArbitrationIT` (14: two
 replacements then exhaustion, replacement timeout, operator cancel, replacement candidates and the replacement timeout
 racing on two application instances with one winner per attempt).
+
+## 11. Week 3: size, demo of the gate, the breaker under Istio, metrics
+
+### 11.1 Size: Avro against JSON (measured)
+`RobotTelemetrySizeTest` encodes one telemetry `R-01 (12,7) 85 %` both ways and asserts the byte counts:
+
+| Encoding | Bytes |
+|---|---|
+| JSON (`{"robotId":"R-01","x":12,"y":7,"battery":85}`) | 44 |
+| Avro binary body | 9 |
+| Avro single-object (what goes on Artemis: 2 magic + 8 fingerprint + body) | 19 |
+
+The body is about 5× smaller because the names `robotId`, `x`, `y`, `battery` are in the schema, not in every
+message; ints are zig-zag varints (85 → 2 bytes). The 10-byte header is the price of evolution: it names the writer
+schema. For 20 robots at one telemetry per second: 22,800 B/min in Avro against 53,160 B/min in JSON (also asserted).
+
+### 11.2 The gate going red (demo)
+Branch `demo/breaking-schema` (`411e2b4`, based on PR #17, never to be merged) adds
+`{"name": "floor", "type": ["null","int"]}` to `RobotTelemetry` **without a default**. Opening a PR from it into
+`develop` turns `avro-compat` red with:
+
+```
+RobotTelemetry: READER_FIELD_MISSING_DEFAULT_VALUE at /fields/4 (floor)
+```
+
+`mvn verify` is red too, and for the same reason: the generated builder throws `Field floor ... has no default value`
+for every producer that does not set it. Adding `"default": null` makes both green: that is the fix to show.
+
+### 11.3 The breaker under Istio fault injection (demo moment #1, with Mouheb)
+The call: `GET /orders/{id}/eta` → `FleetService/GetEta` with a **1 s deadline**, **2 attempts** (200 ms apart) and
+the breaker `dispatch` (count window 10, minimum 4 calls, opens at **≥ 50 %** failures, 10 s open, 1 trial call).
+The retry wraps the breaker, so **each attempt** is recorded.
+
+Expected behaviour with the planned fault (5 s delay on 50 % of dispatch requests):
+
+- a delayed attempt ends in `DEADLINE_EXCEEDED` after 1 s, never 5 s: the nurse waits at most about 2.2 s;
+- the retry often answers, but half the attempts failed, so the breaker opens at 50 %.
+  `FleetEtaClientTest.halfTheAttemptsHittingTheDeadlineOpenTheBreakerEvenThoughEachRetryAnswered` proves it
+  with every other attempt slow;
+- once open: fallback "ETA unknown, order queued" at once, no call to dispatch, `/actuator/circuitbreakers` shows
+  `OPEN` and Grafana shows `resilience4j_circuitbreaker_state{state="open"} 1`.
+
+With a random 50 % the failure rate wanders around the threshold, so the breaker does not open on every run. For a
+demo that must pass 3 times in a row, inject the fault on **100 %** (or at least 80 %) of requests.
+
+**Istio retries × Resilience4j retries.** If the dispatch VirtualService also retries `N` times, one nurse request can
+reach dispatch `2 × (1 + N)` times (N = 2 → 6 calls). The nurse's wait stays bounded by the gRPC deadline, but the
+load on a sick dispatch multiplies. Proposed cap for Mouheb's VirtualService on the gRPC port: `attempts: 1`,
+`retryOn: unavailable,connect-failure,reset` (not on a timeout), `perTryTimeout: 500ms`. The application keeps its
+own retry, which is the one the breaker sees.
+
+### 11.4 Metrics for Grafana
+order-service now exposes `/actuator/prometheus` (public on the pod, not routed by the gateway) with
+`resilience4j_circuitbreaker_state`, `resilience4j_circuitbreaker_calls_seconds`,
+`resilience4j_circuitbreaker_failure_rate` and `resilience4j_retry_calls_total`, plus the usual JVM, HTTP and
+Hikari metrics. `OrderEtaIT` checks that the open state and the failed retries reach the endpoint.
+
+### 11.5 What still needs the cluster
+- In k8s, order-service needs `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service` and dispatch-service needs
+  `DISPATCH_GRPC_ADDRESS=0.0.0.0` (both set in Compose, not yet in `deploy/k8s/services`). Without them the ETA
+  always falls back in the mesh.
+- The run itself (fault injection, breaker opening, 30 s GIF) is done with Mouheb on the kind cluster.
