@@ -1,191 +1,142 @@
-# C016 — dispatch preparation for native routing
+# C016 — Native libroute integration and 40x25 hospital floor (I5)
 
-Status: **in_progress**. The independent dispatch portion is implemented; real
-FFM integration, native activation and joint I5 are outstanding. The production
-`RoutePlanner` bean remains `ManhattanRoutePlanner`. There is no native failure
-fallback: the native adapter is not registered or selected yet.
+Status: **passed** (technical acceptance, 2026-12-20). No publication or team-witnessed Day 14 gate is claimed.
 
-## Audit baseline and approved scope
+## Reused implementation and review
 
-The read-only preflight fetched `origin/develop` at
-`65472534376e4aa29aed110b18ea8ba52ec26f59`. The current `artemis/week2` baseline is
-`057f1e4f5862467b72f96bc6cebdea2db1e049a5`, containing C014 and C015 on top of
-that develop commit. Chouket's native source is already present, introduced by
-`2dcbe83cdfe10b10eaa0d20425469151955ebf6f` and merged through
-`8c85f5b21511fcbab0c65d2338201c4e77824166`. No existing native commit needs
-importing. No branch/history changes are part of this work.
+This increment reuses Chouket's PR #22 at
+`7b6d98ebac19ea5567bc6580f1272142f0e05435`. It imports his `LibRoute`,
+real FFM tests, `route_cb` addition and C tests, native routing configuration,
+and initial routing tests. His bridge and C implementation are unchanged;
+one concurrency regression extends his Java tests. No second FFM binding,
+pathfinder, schema change, branch merge or teammate service change is introduced.
 
-The audit found a complete static-grid C A* and seven C test scenarios, but no
-Java route binding, floor file or floor loader. `commons-native` currently binds
-libsodium only. `docs/NicheIntegration-ffm.md` explicitly lists the Java route
-binding and upcall variant as future work. The module's description advertises
-them prematurely; `PROJECT_GUIDE.md` also has a stale native-status table.
-`native/libroute.h` and actual Java source are authoritative.
+The bridge retains the original `route` ABI and adds the callback variant.
+It returns trimmed interleaved x/y arrays including both endpoints; zero means
+no path and negative native return codes throw. Cached method handles use a
+JVM-lifetime library; each downcall/upcall has a confined arena. Callback
+exceptions return to Java rather than escaping through C. Concurrent calls
+are covered with independent buffers and upcalls.
 
-Wassim approved the static 40-column, 25-row map, ASCII `.`/`#` format, frozen
-coordinates, reachable pharmacy/seeded wards, no silent fallback, ETA = points
-minus one, preservation of committed publications/reservation replies, and the
-narrow dispatch Compose switch to `Dockerfile.native`. This does not authorize
-changes in `commons-native/`, `native/`, frozen contracts or another owner's code.
+The existing `NativeRoutePlanner` continues to validate endpoint cells,
+pair count, bounds, free cells, unique cells, adjacency and final destination.
+It supplies ETA = number of movement steps, not number of points.
 
-## Floor and validation
+## Floor and startup validation
 
-`dispatch-service/src/main/resources/routing/floor.txt` is a synthetic map fixture
-with walls and gaps, packaged with dispatch but not loaded by an active bean.
-It is not a surveyed hospital map or a shared team map approval.
+The bundled `dispatch-service/src/main/resources/routing/floor.txt` remains the
+approved synthetic 40-column by 25-row fixture, not a surveyed hospital map.
+Only ASCII `.` (free) and `#` (blocked) are accepted. LF/CRLF and one final
+newline are supported; other syntax, oversized input or wrong dimensions fail.
+Coordinates stay top-left (0,0), x = column, y = row, row-major occupancy.
 
-`HospitalFloor.load(InputStream)` requires exactly 25 rows of 40 ASCII characters:
+Native startup now validates the configured pharmacy and **every configured
+delivery point**, replacing PR #22's empty destination list. The deployment
+list lives in `dispatch.routing.delivery-points` in `application.yml`:
 
-- `.` becomes native occupancy byte 0; `#` becomes byte 1.
-- LF/CRLF and one optional final newline are accepted. Blank rows, spaces,
-  tabs, comments, headers, BOMs, non-ASCII bytes and other characters reject.
-- Input reading is bounded to the maximum permitted CRLF file size plus one
-  detection byte. I/O errors propagate; the caller owns/closes the stream.
-- Frozen coordinates: top-left `(0,0)`, x = column 0..39, y = row 0..24.
-  The occupancy array is row-major, `grid[y * 40 + x]`, and defensively copied.
+| Ward | x | y |
+|---|---:|---:|
+| CARDIO-2 | 12 | 3 |
+| ICU-1 | 20 | 2 |
+| ER | 5 | 10 |
+| PEDS-3 | 8 | 15 |
+| ONCO-1 | 18 | 12 |
+| SURG-2 | 25 | 8 |
+| MAT-1 | 3 | 18 |
 
-`validateReachable(pharmacy, destinations)` uses a bounded four-neighbor flood
-fill to validate map connectivity, not to produce dispatch routes. It rejects
-blocked/out-of-bounds pharmacy or delivery cells and disconnected destinations.
-The fixture test reads the actual order-service V2 seed SQL, finds PHARMACY and
-all seven deliverable wards, and checks their coordinates against this map.
-No order-service source or database is modified.
+An absent/empty list, blocked or out-of-bounds endpoint, or a destination
+disconnected from the pharmacy prevents native startup. The existing bounded
+flood fill validates connectivity; native A* produces mission routes.
+A real Spring integration test checks that the bound deployment list matches
+all seven wards in the actual order-service seed SQL and obtains native routes.
+No other service's SQL is read at runtime. Catalog changes require coordinating
+this static list; there is no runtime ward-catalog API in the agreed scope.
 
-Before activation, configuration must supply the agreed delivery-point list and
-call this validation with the configured pharmacy. Do not read another service's
-SQL at runtime. Coordinate the static deployment list with Chbel/Chouket when ward
-locations change; dispatch currently has no ward-catalog API or database copy.
+## Activation, packaging and CI
 
-## Proposed Java binding needed from Chouket
+`RoutingConfiguration` owns the single planner bean. The standalone/test
+default stays explicitly Manhattan for compatibility with the existing suite.
+Select native with `DISPATCH_ROUTING_PLANNER=native`; Compose selects it by
+default and retains dispatch's existing `Dockerfile.native`. Explicit
+`manhattan` remains available; unknown selections fail. There is no automatic
+fallback after a native, map or library failure.
 
-The inactive `NativeRoutePlanner.Binding` defines the requested callable shape:
+The native image compiles/tests C, packages the commons-native dependency,
+installs `libroute.so` under `/usr/local/lib`, runs `ldconfig`, and enables
+native access. Library override: `-Ddoserunner.route.lib=/absolute/path/libroute.so`.
 
-```java
-int[] route(int width, int height, byte[] grid,
-            int sx, int sy, int gx, int gy);
+CI already built `native/libroute.so` but Java could not find it. The Maven
+step now has `LD_LIBRARY_PATH: ${{ github.workspace }}/native` and retains
+`DOSERUNNER_NATIVE_REQUIRED=true`, so missing libraries fail instead of skipping.
+Both native and dispatch test JVMs enable native access. Local Linux verification
+uses the same library-path mechanism. NixOS additionally needs its existing
+libsodium property override; this is process-local and unrelated to routing.
+
+## Route, failure and replay behavior
+
+- `RobotAssigned.path` includes pharmacy and destination. Command waypoints
+  exclude the start. Zero distance remains one path point, ETA 0, no waypoints.
+- Invalid/blocked endpoints raise invalid-input errors. No route raises the
+  existing domain precondition failure; Fleet RPC reports FAILED_PRECONDITION.
+  `EtaReply.available=false` keeps its frozen no-eligible-robot meaning.
+- Native computation faults are wrapped at the dispatch boundary so Fleet RPC
+  reports INTERNAL, rather than confusing an infrastructure fault with a
+  domain precondition or client error. Startup library faults fail startup.
+- New assignment failures roll back mission, BUSY state, inbox and outbox work;
+  no invalid command is published. Existing committed publications and stored
+  reservation replies retain their prior bytes and ETA on retry.
+- C015 ETA/reservation and C021 recovery use the same injected planner.
+  Robot selection, transaction/lock order and all frozen contracts remain intact.
+
+## Reproduction and evidence
+
+On Linux with Java 25, Docker and libsodium installed:
+
+```bash
+rtk proxy make -C native clean all test
+rtk proxy env DOSERUNNER_NATIVE_REQUIRED=true LD_LIBRARY_PATH="$PWD/native" repowise distill ./mvnw -B -ntp clean verify
+rtk proxy env DOSERUNNER_NATIVE_REQUIRED=true LD_LIBRARY_PATH="$PWD/native" python3 dispatch-service/src/test/joint/run-i5.py --evidence /tmp/c016-i5-new
 ```
 
-Chouket can expose this method from a plain Java class in `commons-native`, then
-dispatch can adapt it with a method reference (`binding::route`). No dependency
-from the shared module to dispatch, Spring, Avro or `GridPoint` is needed. This
-is a proposal for coordination, not an already implemented shared API.
+Use the Maven wrapper/cache and NixOS Java/libsodium settings from
+`docs/VERIFICATION.md` and the recorded session evidence when applicable.
+The I5 runner requires the freshly packaged robot-sim JAR from full verify.
+It copies current source into a new external evidence directory, uses isolated
+PostgreSQL/Artemis Testcontainers, records input/JAR hashes, and shuts down its
+simulator process. It does not touch development containers or volumes.
 
-Required behavior:
+`NativeRoutingIT` proves a native wall detour through real gRPC and Artemis,
+frozen event/command encoding, immutable replay and rollback on invalid routing.
+The I5 fixture also starts the packaged simulator and checks all 23 movements,
+in order at one cell per second, to CARDIO-2 (12,3). Order-authority acceptance
+is synthetic in this dispatch-owned demonstration; it is not the full order saga
+or a claim that the team has witnessed/passed the Day 14 gate.
 
-- Return a fresh, trimmed array of interleaved x,y pairs, start and goal included.
-  A one-point route is valid. Return an empty array only for C `ROUTE_NO_PATH`.
-- C positive return values count points, not movements or integers. Read exactly
-  `2 * returnedPoints` integers. Never expose unused capacity or negative codes
-  as an empty path.
-- Validate dimensions, exact input buffer length and endpoints before the
-  downcall. Allocate capacity for `width * height` points, with overflow checks.
-  For C016 this is 1000 points / 2000 C integers.
-- Translate C `-1`, `-2`, `-3`, missing library/symbol and invocation faults into
-  explicit failures. Invalid Java inputs may use `IllegalArgumentException`;
-  infrastructure/internal binding failures need a separate runtime exception,
-  not `IllegalStateException` (currently mapped to gRPC FAILED_PRECONDITION).
-- Use a cached library/handle with JVM lifetime and a confined arena per call.
-  Be safe for concurrent gRPC and JMS calls; leak no `MemorySegment` to callers.
-- Agree a route library path override, e.g. `doserunner.route.lib`; the existing
-  sodium property does not configure libroute. No route override exists yet.
+Original completion logs and reports: `/tmp/c016-completion/`. Commands, counts and
+outcomes are recorded in C016's tracker evidence, `progress.md`, and
+`session-handoff.md`. Hosted CI and teammate-witnessed acceptance are separate.
 
-The existing C signature stays unchanged:
+Observed results: **41 focused tests**, **590 full Java 25 clean-verify tests**
+(424 Surefire + 166 Failsafe), and **3 automated I5 tests**, all with zero
+failures, errors or skips. C checks, native image runtime probes and Compose
+validation passed. Full verify finished at 14:51:34+01:00 in 7m24s; I5 finished
+at 18:35:12+01:00 in 45.792s. Reports and input fingerprints are archived under
+`/tmp/c016-completion/`.
 
-```c
-int route(int w, int h, const uint8_t *grid,
-          int sx, int sy, int gx, int gy,
-          int *out_xy, int max_len);
-```
+### Verification on merged develop
 
-Its FFM descriptor is:
+After PR #22 merged, the C016 completion was applied to develop commit
+`45927246ff0f8bbee5b5af9c67d499fbca3ee1a9` on `artemis/c016-native-completion`.
+The existing native bridge, C implementation, Compose integration fixes and Avro
+compatibility CI job are retained; the follow-up contains only C016 completion.
 
-```java
-FunctionDescriptor.of(JAVA_INT,
-    JAVA_INT, JAVA_INT, ADDRESS,
-    JAVA_INT, JAVA_INT, JAVA_INT, JAVA_INT, ADDRESS, JAVA_INT)
-```
-
-No callback/upcall is required for this approved static-grid slice. The C code
-uses optimal four-connected A*, Manhattan heuristic and deterministic heap ties.
-Its route order need not match the old X-first Manhattan planner.
-
-## Adapter and idempotency
-
-`NativeRoutePlanner` has no component annotation or configuration registration,
-and the repository contains no production `Binding` implementation. Test doubles
-appear only in tests. The adapter checks input endpoints and validates output
-pair count, maximum size, endpoints, free cells, bounds, unique cells and unit
-adjacency. It constructs `RoutePlanner.Route` with ETA = point count - 1.
-Malformed binding output raises `InvalidNativeRouteException`; no-path raises
-`IllegalStateException`. Binding failures propagate without fallback. Final
-unreachable-destination RPC policy still needs coordination before activation;
-the frozen EtaReply says available=false means no idle robot.
-
-C005 still emits the complete route in RobotAssigned.path and omits its first
-point in MissionCommand.waypoints. Zero distance yields one path point, ETA 0
-and no command waypoints. The simulator's pharmacy convention is preserved.
-
-Two small changes protect committed results from future route/map changes:
-
-1. OrderValidatedFacade checks the inbox hash and mission publication before
-   calculating a new route. Existing receipt replay returns unchanged; another
-   event for an already published mission retains the original Avro bytes.
-2. ReserveRobot returns an existing hold's stored ETA/reply, including expiry
-   and consumed-hold handling, without invoking the planner. Conflicting requests
-   still fail; retries never renew expiry. An ASSIGNED mission with no hold still
-   uses the supplied destination to calculate ETA, as documented by C015.
-
-New assignments still calculate a route inside the existing facade transaction.
-A failure rolls back mission/BUSY, hold consumption, inbox, sequence and outbox.
-The coordination-row → fleet-lock order is unchanged. Route computation now
-occurs while these locks are held, acceptable for the fixed 1000-cell grid and
-the existing small-fleet serialization. No message topology, transaction boundary,
-outbox relay, request identity or database schema changes.
-
-GetEta still invokes the injected planner and remains read-only. Robot selection
-remains the approved nearest-to-pharmacy strategy; ETA excludes robot-to-pharmacy
-travel. The approved Compose change selects the existing Dockerfile.native for
-dispatch, providing libroute.so and the native-access flag on future builds.
-No development service is rebuilt or restarted by this change.
-
-## Remaining integration work
-
-1. Chouket supplies/approves the shared Java binding and real FFM tests, including
-   error handling, buffer conversion and concurrent calls; record its exact SHA.
-2. Agree the Java class/construction method, library-path setting and unreachable
-   gRPC policy with Chouket/Chbel. Keep native faults separate from domain errors.
-3. Agree ownership/content of the deployment map and delivery-point configuration.
-   Validate all configured endpoints at startup. Existing publications/replies
-   stay immutable; new requests use the newly deployed static map.
-4. Add the parent-managed commons-native dependency to dispatch and native-access
-   test flags; create the real binding and validated floor in configuration, then
-   explicitly replace the Manhattan bean. Fail startup for missing native/map
-   prerequisites. Never catch those failures to select Manhattan automatically.
-5. Exercise real libroute with blocked/unreachable, boundary and zero-distance
-   cases; prove detour ETA/path mapping over gRPC and real Artemis into robot-sim.
-   Test rollback and committed replay with the real binding. Unit doubles do not
-   establish this acceptance.
-6. Build/run the native dispatch image in isolation, prove actual Java libroute
-   loading, validate required-native CI coverage and demonstrate joint I5. The
-   existing ffm-smoke target tests sodium only; Docker builds skip Java tests.
-
-No C017, ROS Java 11 artifact change, dynamic obstacle work, shared migrations,
-Git publication or full C016 acceptance is included.
-
-## Partial verification
-
-The unit suite covers strict parsing, current seed-map connectivity, defensive
-copies and output validation using test-only binding doubles. PostgreSQL/real
-gRPC tests cover stored replies through routing failure, expiry and consumption,
-plus rollback. The existing real Artemis test also disables routing after a
-successful publication, then checks duplicate delivery/new event receipt and
-byte-identical committed payloads. These are dispatch guarantees, not FFM proof.
-
-Commands, exact observed counts and any execution limitations are recorded in
-progress.md and C016's feature_list_week2.json evidence. C016 remains in_progress.
-
-Observed Java 25 verification: **84 focused tests** (58 Surefire + 26 Failsafe)
-and **433 full reactor tests** (352 Surefire + 81 Failsafe), all zero failures,
-errors or skips. Full verification passed all 11 entries with required existing
-libsodium checks. No real libroute downcall, native Docker build, joint I5,
-standalone Java 11 rerun or hosted CI success is claimed.
+Fresh Java 25 verification: focused **41 passed**; full clean verify **730 reported
+tests (729 executed, one conditional Avro baseline skip)**, zero failures/errors,
+98 XML suites and all 12 reactor entries successful. The explicit merged-develop
+schema baseline gate then passed **6/6 with zero skips**; these tests overlap the
+full run. Fresh automated I5 passed **3/3 with zero failures/errors/skips**, using
+the simulator packaged by that full verify. Native C checks also passed.
+Evidence: `/tmp/c016-publication/` (logs, archived full XML reports, counts, schema
+baseline and I5 input/JAR fingerprints). Earlier independent C016 review approved
+the implementation; this publication verification does not establish hosted CI,
+a deployed full saga or teammate-witnessed Day 14 acceptance.
