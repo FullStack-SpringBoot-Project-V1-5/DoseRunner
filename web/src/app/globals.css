@@ -1,0 +1,160 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", "SF Pro Display", -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-white: #fff;
+  --color-black: #000;
+
+  --color-canvas: #08090a;
+  --color-panel: #0f1011;
+  --color-raised: #141516;
+  --color-overlay: #191a1b;
+  --color-control: #1b1b1c;
+  --color-control-hover: #232426;
+
+  --color-hover: rgb(255 255 255 / 0.035);
+  --color-active: rgb(255 255 255 / 0.065);
+  --color-line: rgb(255 255 255 / 0.06);
+  --color-line-strong: rgb(255 255 255 / 0.1);
+
+  --color-fg: #f7f8f8;
+  --color-fg-2: #d0d6e0;
+  --color-fg-3: #8a8f98;
+  --color-fg-4: #62666d;
+
+  --color-accent: #5e6ad2;
+  --color-accent-hover: #6c78e0;
+  --color-accent-fg: #98a0f5;
+
+  --color-green: #4cb782;
+  --color-yellow: #f0bf00;
+  --color-orange: #fc7840;
+  --color-red: #eb5757;
+
+  --text-micro: 11px;
+  --text-micro--line-height: 16px;
+  --text-mini: 12px;
+  --text-mini--line-height: 18px;
+  --text-ui: 13px;
+  --text-ui--line-height: 20px;
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+  --text-title: 17px;
+  --text-title--line-height: 24px;
+  --text-display: 24px;
+  --text-display--line-height: 32px;
+
+  --font-weight-normal: 450;
+  --font-weight-medium: 510;
+  --font-weight-semibold: 590;
+
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.07), 0 7px 32px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+
+  --ease-out-quad: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+
+  --animate-pop-in: pop-in 140ms var(--ease-out-quad);
+  --animate-pop-out: pop-out 100ms var(--ease-out-quad) forwards;
+  --animate-fade-in: fade-in 140ms var(--ease-out-quad);
+  --animate-fade-out: fade-out 100ms var(--ease-out-quad) forwards;
+  --animate-slide-in: slide-in 260ms var(--ease-out-expo);
+  --animate-slide-out: slide-out 160ms var(--ease-out-quad) forwards;
+  --animate-dash: dash 620ms var(--ease-out-expo) both;
+  --animate-rise: rise 480ms var(--ease-out-expo) both;
+  --animate-spin-slow: spin 900ms linear infinite;
+  --animate-ping-soft: ping-soft 2s var(--ease-out-quad) infinite;
+  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+
+  @keyframes pop-in {
+    from { opacity: 0; transform: scale(0.97) translateY(-2px); }
+  }
+  @keyframes pop-out {
+    to { opacity: 0; transform: scale(0.98); }
+  }
+  @keyframes fade-out {
+    to { opacity: 0; }
+  }
+  @keyframes slide-in {
+    from { transform: translateX(-100%); }
+  }
+  @keyframes slide-out {
+    to { transform: translateX(-100%); }
+  }
+  @keyframes dash {
+    from { opacity: 0; transform: scaleX(0); }
+  }
+  @keyframes fade-in {
+    from { opacity: 0; }
+  }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+  }
+  @keyframes ping-soft {
+    from { opacity: 0.5; transform: scale(1); }
+    80%, to { opacity: 0; transform: scale(var(--ping-to, 2.4)); }
+  }
+  @keyframes shimmer {
+    50% { opacity: 0.45; }
+  }
+}
+
+@layer base {
+  * { border-color: var(--color-line); }
+
+  html {
+    color-scheme: dark;
+    background: var(--color-canvas);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv01", "ss03";
+    font-optical-sizing: auto;
+    font-size: var(--text-ui);
+    line-height: var(--text-ui--line-height);
+    font-weight: var(--font-weight-normal);
+    letter-spacing: -0.01em;
+    color: var(--color-fg-2);
+  }
+
+  h1, h2, h3 { color: var(--color-fg); font-weight: var(--font-weight-semibold); letter-spacing: -0.012em; }
+
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
+
+  :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+  ::selection { background: rgb(94 106 210 / 0.45); color: #fff; }
+
+  ::-webkit-scrollbar { width: 11px; height: 11px; }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 99px;
+    background: rgb(255 255 255 / 0.12) content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover { background-color: rgb(255 255 255 / 0.24); }
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: rgb(255 255 255 / 0.12) transparent; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, ::before, ::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+/* iOS zooms the whole page when a focused field is smaller than 16px. Outside the layers, so it wins over text sizes. */
+@media (pointer: coarse) {
+  input, textarea { font-size: 16px; }
+}
+
+@utility tabular { font-variant-numeric: tabular-nums; }
