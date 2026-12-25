@@ -28,6 +28,7 @@ import tn.rnu.eniso.doserunner.order.shared.error.NotFoundException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Service
@@ -61,6 +62,26 @@ public class OrderFacade {
 
     @Transactional
     public OrderView place(PlaceOrderCommand command, String nurseId) {
+        return create(command, nurseId, null);
+    }
+
+    @Transactional
+    public PlacedOrder placeOnce(PlaceOrderCommand command, String nurseId, String idempotencyKey) {
+        String key = orderBO.idempotencyKey(idempotencyKey);
+        orders.lockIdempotencyKey(nurseId, key);
+        Optional<MedicationOrderEntity> existing = orders.findByNurseIdAndIdempotencyKey(nurseId, key);
+        if (existing.isPresent()) {
+            MedicationOrderEntity order = existing.get();
+            orderBO.requireSameOrder(order, command.patientRef(), command.drugCode(), command.qty(), command.ward(),
+                    command.room());
+            log.info("Order {} already placed by {} under Idempotency-Key {}, returning it", order.getId(), nurseId,
+                    key);
+            return new PlacedOrder(OrderView.from(order), true);
+        }
+        return new PlacedOrder(create(command, nurseId, key), false);
+    }
+
+    private OrderView create(PlaceOrderCommand command, String nurseId, String idempotencyKey) {
         DrugEntity drug = drugs.findById(command.drugCode())
                 .orElseThrow(() -> new InvalidOrderException("Unknown drug code " + command.drugCode()));
         WardEntity ward = wards.findById(command.ward())
@@ -68,6 +89,7 @@ public class OrderFacade {
         Instant now = clock.instant();
         MedicationOrderEntity order = orderBO.create(UUID.randomUUID(), command.patientRef(), drug, command.qty(),
                 ward, command.room(), nurseId, now);
+        order.setIdempotencyKey(idempotencyKey);
         StockItemEntity stock = stockItems.findForUpdate(drug.getCode())
                 .orElseThrow(() -> new InsufficientStockException(drug.getCode(), command.qty(), 0));
         stockBO.reserve(stock, order.getQty());

@@ -7,6 +7,7 @@ import tn.rnu.eniso.doserunner.order.dao.DrugEntity;
 import tn.rnu.eniso.doserunner.order.dao.MedicationOrderEntity;
 import tn.rnu.eniso.doserunner.order.dao.WardEntity;
 import tn.rnu.eniso.doserunner.order.shared.OrderStatus;
+import tn.rnu.eniso.doserunner.order.shared.error.IdempotencyKeyReusedException;
 import tn.rnu.eniso.doserunner.order.shared.error.IllegalOrderTransitionException;
 import tn.rnu.eniso.doserunner.order.shared.error.InvalidOrderException;
 
@@ -40,6 +41,27 @@ class OrderBOTest {
         assertThat(order.isControlled()).isTrue();
         assertThat(order.getCreatedAt()).isEqualTo(T0);
         assertThat(order.getUpdatedAt()).isEqualTo(T0);
+    }
+
+    @Test
+    void anIdempotencyKeyIsStrippedAndMustBeShortAndNotBlank() {
+        assertThat(orderBO.idempotencyKey("  key-1 ")).isEqualTo("key-1");
+        assertThatThrownBy(() -> orderBO.idempotencyKey("  ")).isInstanceOf(InvalidOrderException.class);
+        assertThatThrownBy(() -> orderBO.idempotencyKey("k".repeat(101))).isInstanceOf(InvalidOrderException.class);
+    }
+
+    @Test
+    void aReusedIdempotencyKeyMustCarryTheSameOrder() {
+        MedicationOrderEntity order = orderBO.create(UUID.randomUUID(), "P-1", PARACETAMOL, 2, CARDIO, "214", "u", T0);
+        order.setIdempotencyKey("key-1");
+
+        orderBO.requireSameOrder(order, " P-1 ", "PARA-500", 2, "CARDIO-2", " 214 ");
+        assertThatThrownBy(() -> orderBO.requireSameOrder(order, "P-1", "PARA-500", 3, "CARDIO-2", "214"))
+                .isInstanceOf(IdempotencyKeyReusedException.class).hasMessageContaining("key-1");
+        assertThatThrownBy(() -> orderBO.requireSameOrder(order, "P-2", "PARA-500", 2, "CARDIO-2", "214"))
+                .isInstanceOf(IdempotencyKeyReusedException.class);
+        assertThatThrownBy(() -> orderBO.requireSameOrder(order, "P-1", "PARA-500", 2, "CARDIO-2", null))
+                .isInstanceOf(IdempotencyKeyReusedException.class);
     }
 
     @Test

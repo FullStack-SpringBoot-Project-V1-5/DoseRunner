@@ -6,6 +6,7 @@
 <main>
     <h1>New medication order</h1>
     <form class="card" th:action="@{/ui/orders/new}" th:object="${form}" method="post">
+        <input type="hidden" th:field="*{idempotencyKey}">
         <div class="flash error" th:if="${#fields.hasGlobalErrors()}">
             <p th:each="err : ${#fields.globalErrors()}" th:text="${err}">Order rejected.</p>
         </div>

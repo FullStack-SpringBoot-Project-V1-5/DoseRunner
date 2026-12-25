@@ -375,7 +375,24 @@ order-service now exposes `/actuator/prometheus` (public on the pod, not routed 
 Hikari metrics. `OrderEtaIT` checks that the open state and the failed retries reach the endpoint.
 
 ### 11.5 What still needs the cluster
-- In k8s, order-service needs `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service` and dispatch-service needs
-  `DISPATCH_GRPC_ADDRESS=0.0.0.0` (both set in Compose, not yet in `deploy/k8s/services`). Without them the ETA
-  always falls back in the mesh.
+- dispatch-service binds its gRPC server on `0.0.0.0` in k8s since #24. order-service still needs
+  `DOSERUNNER_ORDER_FLEET_HOST=dispatch-service` in `deploy/k8s/services/order-service.yaml` (set in Compose only):
+  without it order-service calls `localhost:9090` in the mesh and the ETA always falls back.
 - The run itself (fault injection, breaker opening, 30 s GIF) is done with Mouheb on the kind cluster.
+
+### 11.6 Placing the same order twice (`Idempotency-Key`)
+A double click, or a client retrying after a lost response, used to create two orders and reserve the stock twice.
+`POST /orders` now accepts an optional `Idempotency-Key` header (1–100 characters, scoped to the nurse):
+
+| Request | Result |
+|---|---|
+| first request with a key | 201, order created, stock reserved, `OrderPlaced` in the outbox |
+| same nurse, same key, same order | 200 with the **same** order; no second reservation, no second event |
+| same nurse, same key, different order | 409, nothing changes |
+| another nurse with the same key, or no key | a new order (keys never merge two nurses' orders) |
+
+Concurrent requests with the same key are serialized by a transaction-scoped PostgreSQL advisory lock on
+(nurse, key), and `V9__order_idempotency_key.sql` adds a unique index on `(nurse_id, idempotency_key)` as the last
+line of defence. The nurse's Thymeleaf form carries a hidden key generated when the page opens, so submitting it
+twice shows one order. Tests: `OrderBOTest`, `OrderIdempotencyIT` (including 6 simultaneous clicks → one order),
+`UiPagesIT`. The Next.js app (`web/`) can send the header too: a follow-up for its owner.
