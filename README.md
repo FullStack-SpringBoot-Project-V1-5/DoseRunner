@@ -104,7 +104,7 @@ Istio routes the gateway by prefix: `/auth`, `/admin` → identity · `/orders`,
 ### order-service (B) — 8082
 | Method | Path | Role | Body → Response |
 |---|---|---|---|
-| POST | `/orders` | NURSE | `{patientRef, drugCode, qty, ward, room?}` → 201 order (status `PLACED`) · 409 if not enough stock |
+| POST | `/orders` | NURSE | `{patientRef, drugCode, qty, ward, room?}` → 201 order (status `PLACED`) · 409 if not enough stock · optional header `Idempotency-Key`: the same key again returns the same order (200), a different order under that key is 409 |
 | GET | `/orders/{id}` | NURSE, PHARMACIST, AUDITOR | → order + status + ETA |
 | GET | `/orders/{id}/eta` | NURSE, PHARMACIST | → `{source, etaSeconds, robotId, message}`, gRPC `GetEta` behind a circuit breaker ("ETA unknown, order queued" when dispatch is down) |
 | GET | `/orders?status=&ward=` | NURSE, PHARMACIST | → page of orders |
@@ -151,26 +151,27 @@ Artemis addresses, queues and message properties are locked: see [deploy/artemis
 and [contracts/src/main/avro/README.md](contracts/src/main/avro/README.md).
 
 ## Test pyramid
-![Test pyramid: 480 unit, 178 integration, 3 end-to-end](docs/test-pyramid.svg)
+![Test pyramid: 530 unit, 209 integration, 3 end-to-end](docs/test-pyramid.svg)
 
-Counted on 2026-12-18 from the Surefire (`*Test`) and Failsafe (`*IT`) reports of `./mvnw verify`, skipped tests
-excluded. Integration tests start PostgreSQL and Artemis with Testcontainers and the real `deploy/artemis/broker.xml`.
+Counted on 2026-12-25 from the Surefire (`*Test`) and Failsafe (`*IT`) totals of `./mvnw verify` in CI on `develop`
+(`6f7b4ff`), plus the tests added by the order idempotency change; skipped tests excluded. Integration tests start
+PostgreSQL and Artemis with Testcontainers and the real `deploy/artemis/broker.xml`.
 
 | Module | Unit | Integration |
 |---|---:|---:|
 | contracts | 43 | 0 |
-| commons / test-support | 22 | 0 |
+| commons / test-support / commons-native | 42 | 0 |
 | identity-service | 46 | 0 |
-| order-service | 131 | 69 |
-| dispatch-service + dispatch-strategy-v2 | 169 | 102 |
-| custody-service (from CI: needs libsodium) | 33 | 0 |
-| robot-sim | 36 | 7 |
-| **Total** | **480** | **178** |
+| order-service | 131 | 78 |
+| dispatch-service + dispatch-strategy-v2 | 180 | 120 |
+| custody-service | 37 | 3 |
+| robot-sim | 51 | 8 |
+| **Total** | **530** | **209** |
 
 End to end, against the running stack: `deploy/compose/week1-gate.sh` (login → order → validation → Artemis →
-robot, one traceId) and `deploy/istio/verify.sh` (mTLS, JWT, AuthorizationPolicy 403s, and in step 5 the week 3 UI
-login, canary and rate limit). The third end-to-end check counted on 2026-12-18, the C019 broker failover probe,
-was removed with the Artemis HA pair in week 3.
+robot, one traceId), `deploy/compose/test-e2e.sh` (17-step happy path and scenarios A–I on Compose) and
+`deploy/istio/verify.sh` (mTLS, JWT, AuthorizationPolicy 403s, and in step 5 the week 3 UI login, canary and rate
+limit). custody-service and the native routing tests need Linux libraries (libsodium, libroute): CI runs them.
 
 ## Avro: schemas, evolution and size
 All messages on Artemis and both gRPC calls are Avro (`contracts/src/main/avro`, frozen at `v0.1-contracts`;

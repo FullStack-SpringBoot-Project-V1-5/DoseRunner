@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="680" height="300" viewBox="0 0 680 300" font-family="Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-labelledby="t d">
   <title id="t">DoseRunner test pyramid</title>
-  <desc id="d">Unit tests 480, integration tests 178, end-to-end scripts 3.</desc>
+  <desc id="d">Unit tests 530, integration tests 209, end-to-end scripts 3.</desc>
   <rect width="680" height="300" fill="#ffffff"/>
   <polygon points="170,20 209.2,88 130.8,88" fill="#0f4a96"/>
   <polygon points="129.6,90 210.4,90 261.2,178 78.8,178" fill="#257de0"/>
   <polygon points="77.7,180 262.3,180 320,280 20,280" fill="#84b9f3"/>
   <g fill="#191919">
     <text x="350" y="52" font-size="15" font-weight="600">End-to-end: 3 scripts</text>
-    <text x="350" y="72" font-size="12" fill="#666666">week1-gate.sh, istio/verify.sh, C019 failover probe</text>
-    <text x="350" y="130" font-size="15" font-weight="600">Integration: 178 tests</text>
+    <text x="350" y="72" font-size="12" fill="#666666">week1-gate.sh, test-e2e.sh, istio/verify.sh</text>
+    <text x="350" y="130" font-size="15" font-weight="600">Integration: 209 tests</text>
     <text x="350" y="150" font-size="12" fill="#666666">*IT, Failsafe, real PostgreSQL + Artemis (Testcontainers)</text>
-    <text x="350" y="226" font-size="15" font-weight="600">Unit: 480 tests</text>
+    <text x="350" y="226" font-size="15" font-weight="600">Unit: 530 tests</text>
     <text x="350" y="246" font-size="12" fill="#666666">*Test, Surefire: unit, slices, contracts, ArchUnit</text>
   </g>
 </svg>
