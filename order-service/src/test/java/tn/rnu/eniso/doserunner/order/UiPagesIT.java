@@ -82,6 +82,25 @@ class UiPagesIT extends ContainersSupport {
     }
 
     @Test
+    void submittingTheSameFormTwiceShowsOneOrder() throws Exception {
+        TestStock stock = new TestStock(jdbc);
+        String drug = stock.newDrug(false, 4);
+        String formKey = UUID.randomUUID().toString();
+
+        String first = mvc.perform(post("/ui/orders/new").cookie(NURSE).param("idempotencyKey", formKey)
+                        .param("patientRef", "P-UI-3").param("drugCode", drug).param("qty", "1").param("ward", "ER"))
+                .andExpect(status().is3xxRedirection()).andReturn().getResponse().getRedirectedUrl();
+        String second = mvc.perform(post("/ui/orders/new").cookie(NURSE).param("idempotencyKey", formKey)
+                        .param("patientRef", "P-UI-3").param("drugCode", drug).param("qty", "1").param("ward", "ER"))
+                .andExpect(status().is3xxRedirection()).andReturn().getResponse().getRedirectedUrl();
+
+        assertThat(second).isEqualTo(first);
+        assertThat(stock.orderCount(drug)).isEqualTo(1);
+        mvc.perform(get("/ui/orders/new").cookie(NURSE))
+                .andExpect(content().string(containsString("name=\"idempotencyKey\"")));
+    }
+
+    @Test
     void formErrorsAreShownOnThePage() throws Exception {
         String drug = new TestStock(jdbc).newDrug(false, 1);
 

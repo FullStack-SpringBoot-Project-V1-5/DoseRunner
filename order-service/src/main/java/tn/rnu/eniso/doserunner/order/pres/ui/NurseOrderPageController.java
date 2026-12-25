@@ -58,7 +58,8 @@ public class NurseOrderPageController {
             return formView(model);
         }
         try {
-            OrderView order = orderFacade.place(form.toCommand(), currentActor.nurseId(request));
+            OrderView order = orderFacade.placeOnce(form.toCommand(), currentActor.nurseId(request),
+                    form.getIdempotencyKey()).order();
             redirect.addFlashAttribute("message", "Order placed, waiting for pharmacist validation.");
             return "redirect:/ui/orders/" + order.id();
         } catch (OrderServiceException e) {

@@ -45,6 +45,9 @@ public class MedicationOrderEntity {
     @Column(name = "nurse_id", length = 64, nullable = false, updatable = false)
     private String nurseId;
 
+    @Column(name = "idempotency_key", length = 100, updatable = false)
+    private String idempotencyKey;
+
     @Column(name = "pharmacist_id", length = 64)
     private String pharmacistId;
 
@@ -96,6 +99,14 @@ public class MedicationOrderEntity {
 
     public UUID getId() {
         return id;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
     public String getPatientRef() {

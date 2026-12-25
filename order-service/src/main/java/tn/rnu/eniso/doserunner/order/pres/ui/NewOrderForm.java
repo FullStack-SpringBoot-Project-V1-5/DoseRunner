@@ -7,6 +7,8 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import tn.rnu.eniso.doserunner.order.facade.PlaceOrderCommand;
 
+import java.util.UUID;
+
 public class NewOrderForm {
 
     @NotBlank
@@ -28,6 +30,10 @@ public class NewOrderForm {
 
     @Size(max = 16)
     private String room;
+
+    @NotBlank
+    @Size(max = 100)
+    private String idempotencyKey = UUID.randomUUID().toString();
 
     public String getPatientRef() {
         return patientRef;
@@ -67,6 +73,14 @@ public class NewOrderForm {
 
     public void setRoom(String room) {
         this.room = room;
+    }
+
+    public String getIdempotencyKey() {
+        return idempotencyKey;
+    }
+
+    public void setIdempotencyKey(String idempotencyKey) {
+        this.idempotencyKey = idempotencyKey;
     }
 
     PlaceOrderCommand toCommand() {
